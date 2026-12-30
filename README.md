@@ -1,10 +1,16 @@
-# Life Analytics 2027 — v3.1 · Plaid bank integration & payment splits
+# Life Analytics 2027 — v3.1.1 · Plaid bank integration, payment splits & scroll fix
 
 This is an additive upgrade of the Google-authenticated v2 dashboard. All six themes and manual health, finance and workout records remain supported. Read README-v2.md for initial Google / Neon setup if needed. No real credentials or financial data are included in this package.
 
+## Upgrade from v3.1 (scroll fix)
+
+If you already installed v3.1, replace the project files with v3.1.1 and push to your production Git branch. To apply only the functional fix to a customized v3.1 checkout, review and replace `src/app.js`; the build regenerates the bundled assets. No new Vercel variables, database migrations, authentication configuration or Plaid reconnection are needed. Existing records and overrides remain unchanged by deployment.
+
+When saving a category, exclusion or split, the imported transaction list retains its filter, current page, document scroll and local table scroll. The edited row is kept at the same viewport position where possible. If its new classification removes it from the current filter, the nearest remaining row is used; the page is clamped if it no longer exists. Cancelling or returning from a failed save also preserves your place. Intentional navigation between dashboard screens still scrolls to the top.
+
 ## Upgrade from v3.0
 
-Back up your records and replace the project files with v3.1 (see step 6 below). No database migration or new environment variables are required if v3.0 was already set up. Do not downgrade after saving new split allocations. Fix a login origin error by setting the Production `APP_URL` to the stable site origin, updating Google's exact authorized redirect URI to that origin plus `/api/auth/callback`, and redeploying. For this project the origin is `https://life-analytics-three.vercel.app`. The Plaid OAuth redirect URI is the same origin plus `/`.
+Back up your records and replace the project files with v3.1.1 (see step 6 below). No database migration or new environment variables are required if v3.0 was already set up. Do not downgrade after saving new split allocations. Fix a login origin error by setting the Production `APP_URL` to the stable site origin, updating Google's exact authorized redirect URI to that origin plus `/api/auth/callback`, and redeploying. For this project the origin is `https://life-analytics-three.vercel.app`. The Plaid OAuth redirect URI is the same origin plus `/`.
 
 ## Splitting a payment
 
@@ -67,6 +73,7 @@ For browser tests use Python and Playwright:
 python -m pip install playwright
 python -m playwright install chromium
 python tests/browser_test.py
+python tests/scroll_browser_test.py
 ```
 
 The QA server is local-only with mocked identity and Plaid providers plus embedded PostgreSQL. No real account or bank credentials are used. For real Plaid Sandbox testing you must configure a separate development database / environment and Google callback. See QA_REPORT.md.

@@ -30,7 +30,8 @@ const plaid=async(path,b)=>{
   if(path==='/item/remove')return {};
   if(path==='/transactions/sync'){
     const tx=(id,amount,primary,detailed,merchant)=>({transaction_id:id,account_id:qaAccount.account_id,date:dateKey(),amount,iso_currency_code:'USD',merchant_name:merchant,name:merchant,pending:false,personal_finance_category:{primary,detailed,confidence_level:'HIGH'}});
-    return {added:b.cursor?[]:[tx('qa-grocery',65,'FOOD_AND_DRINK','FOOD_AND_DRINK_GROCERIES','QA Grocery'),tx('qa-salary',-2300,'INCOME','INCOME_WAGES','QA Payroll'),tx('qa-transfer',100,'TRANSFER_OUT','TRANSFER_OUT_ACCOUNT_TRANSFER','QA Transfer')],modified:[],removed:[],next_cursor:'qa-cursor',has_more:false,accounts:[qaAccount]};
+    const scrollFixtures=process.env.QA_SCROLL_FIXTURES==='1'?Array.from({length:92},(_,i)=>{const n=String(i).padStart(3,'0');return tx('qa-scroll-'+n,i===62?-10:10,i===62?'INCOME':'GENERAL_MERCHANDISE',i===62?'INCOME_OTHER_INCOME':'GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE','QA Scroll '+n);}):[];
+    return {added:b.cursor?[]:[tx('qa-grocery',65,'FOOD_AND_DRINK','FOOD_AND_DRINK_GROCERIES','QA Grocery'),tx('qa-salary',-2300,'INCOME','INCOME_WAGES','QA Payroll'),tx('qa-transfer',100,'TRANSFER_OUT','TRANSFER_OUT_ACCOUNT_TRANSFER','QA Transfer'),...scrollFixtures],modified:[],removed:[],next_cursor:'qa-cursor',has_more:false,accounts:[qaAccount]};
   }throw Error(path);
 };
 const bank=createBankService({config:pc,origin,repo:createBankRepository(sql),plaid,allowedEmails:config.allowedEmails});
