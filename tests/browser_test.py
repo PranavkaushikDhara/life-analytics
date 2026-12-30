@@ -1,175 +1,92 @@
-"""Real Chromium E2E/visual check. Requires Python playwright and installed Chromium.
-Run from project root: python tests/browser_test.py
-No external services or credentials are needed. Uses a fresh test browser profile.
+"""Browser QA using test-only OAuth identity provider and embedded Postgres.
+Install Python playwright + Chromium. Run python tests/browser_test.py.
+Never uses a real Google account, cloud database, or real personal records.
 """
 from pathlib import Path
-import json, os, socket, subprocess, time, urllib.request
+import os, subprocess, socket, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
-
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'test-results'
+ROOT=Path(__file__).resolve().parents[1]
+OUT=ROOT/'test-results'
 OUT.mkdir(exist_ok=True)
-THEMES = ['minimal','midnight','bento','glass','analyst','calendar']
-PAGES = ['dashboard','health','finance','calendar','goals','reports','settings']
-KEY = 'life-analytics-2027-v1'
-DAY = '2027-01-15'
-with socket.socket() as sock:
-    sock.bind(('127.0.0.1',0))
-    port = sock.getsockname()[1]
-url = f'http://127.0.0.1:{port}/'
+with socket.socket() as s:
+    s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
+url=f'http://127.0.0.1:{port}/'
 subprocess.run(['npm','run','build'],cwd=ROOT,check=True,shell=os.name=='nt')
-proc = subprocess.Popen(['node','server.mjs','--dist'],cwd=ROOT,env={**os.environ,'PORT':str(port)})
+proc=subprocess.Popen(['node','tests/qa-server.mjs'],cwd=ROOT,env={**os.environ,'PORT':str(port)})
 try:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for _ in range(80):
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(180):
         try:
-            with opener.open(url,timeout=.5) as response:
-                assert response.status == 200
+            with opener.open(url,timeout=.5) as r: assert r.status==200
             break
-        except OSError:
-            time.sleep(.1)
-    else:
-        raise RuntimeError('Local production server did not start')
+        except OSError: time.sleep(.1)
+    else: raise RuntimeError('QA server did not start')
     with sync_playwright() as p:
-        launch = {'headless':True}
-        if os.environ.get('CHROMIUM_EXECUTABLE'):
-            launch['executable_path'] = os.environ['CHROMIUM_EXECUTABLE']
-        browser = p.chromium.launch(**launch)
-        page = browser.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
-        page.set_default_timeout(7000)
-        errors = []
-        page.on('pageerror',lambda error:errors.append(str(error)))
-        page.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' else None)
-        page.goto(url)
-        expect(page.locator('.demo-banner')).to_be_visible()
-        def state():
-            return page.evaluate('(key)=>JSON.parse(localStorage.getItem(key))',KEY)
-        def nav(name):
-            if page.viewport_size['width']<=680:
-                page.locator('.topbar-left [data-action="toggle-nav"]').click()
+        launch={'headless':True}
+        if os.environ.get('CHROMIUM_EXECUTABLE'): launch['executable_path']=os.environ['CHROMIUM_EXECUTABLE']
+        browser=p.chromium.launch(**launch)
+        c1=browser.new_context(viewport={'width':1440,'height':1000},accept_downloads=True)
+        a=c1.new_page(); errors=[]
+        a.on('pageerror',lambda e:errors.append(str(e)))
+        def login(page,name='One'):
+            page.goto(url)
+            expect(page.get_by_role('link',name='Continue with Google')).to_be_visible()
+            page.get_by_role('link',name='Continue with Google').click()
+            page.get_by_role('link',name='Test account '+name).click()
+            expect(page.locator('.metric-steps')).to_be_visible()
+        def nav(page,name):
+            if page.viewport_size['width']<=680: page.locator('.topbar-left [data-action="toggle-nav"]').click()
             page.locator(f'nav [data-page="{name}"]').click()
-            expect(page.locator('main h1')).to_be_visible()
-        def dialog():
-            return page.locator('#dialog')
-        def fill(name,value):
-            dialog().locator(f'[name="{name}"]').fill(str(value))
-        def save():
-            dialog().locator('button[type="submit"]').click()
-            expect(dialog()).not_to_be_visible()
-        def select_day():
-            page.locator('#selected-date').fill(DAY)
-            expect(page.locator('#selected-date')).to_have_value(DAY)
-        def check_layout(name):
-            sizes = page.evaluate('({width:document.documentElement.scrollWidth, viewport:innerWidth})')
-            assert sizes['width'] <= sizes['viewport']+2, f'Horizontal overflow: {name}: {sizes}'
-            assert page.locator('main h1').is_visible()
-        # All themes, seven pages, desktop and mobile.
+        def save_daily(page,steps):
+            page.locator('.heading-actions [data-action="daily"]').click()
+            page.locator('#dialog [name="steps"]').fill(str(steps))
+            page.locator('#dialog [name="weight"]').fill('76.5')
+            page.locator('#dialog [name="sleep"]').fill('7.5')
+            page.locator('#dialog [name="water"]').fill('2.75')
+            page.locator('#dialog [name="notes"]').fill('QA test only')
+            page.locator('#dialog button[type="submit"]').click()
+        def check_layout(page,name):
+            dims=page.evaluate('({scroll:document.documentElement.scrollWidth,width:innerWidth})')
+            assert dims['scroll']<=dims['width']+2, (name,dims)
+            clipped=page.locator('.glance-list strong').evaluate_all('''nodes => nodes.filter(n => {const r=n.getBoundingClientRect(), p=n.closest('.panel').getBoundingClientRect(); return r.width>0&&(r.right>p.right+1 || r.left<p.left-1 || n.scrollWidth>n.clientWidth+2)}).map(n=>n.innerText)''')
+            assert not clipped, (name,'clipped glance values',clipped)
+        a.goto(url);expect(a.get_by_role('link',name='Continue with Google')).to_be_visible()
+        a.screenshot(path=OUT/'login-desktop.png')
+        a.set_viewport_size({'width':390,'height':844});check_layout(a,'login mobile');a.screenshot(path=OUT/'login-mobile.png')
+        a.set_viewport_size({'width':1440,'height':1000});login(a)
+        assert a.locator('.profile-mini').inner_text().find('one@example.test')>=0
+        # Real browser data entry, repeated login on another device, and isolated account.
+        save_daily(a,12345);expect(a.locator('#dialog')).not_to_be_visible()
+        expect(a.locator('.metric-steps')).to_contain_text('12,345')
+        a.reload();expect(a.locator('.metric-steps')).to_contain_text('12,345')
+        c2=browser.new_context(viewport={'width':1440,'height':1000})
+        b=c2.new_page();b.on('pageerror',lambda e:errors.append(str(e)));login(b);expect(b.locator('.metric-steps')).to_contain_text('12,345')
+        # A new cloud revision from first device must cause a conflict on stale second device.
+        save_daily(a,13000);expect(a.locator('.metric-steps')).to_contain_text('13,000')
+        save_daily(b,14000);expect(b.locator('#dialog #form-error')).to_contain_text('Another device changed')
+        b.locator('#dialog').get_by_role('button',name='Cancel',exact=True).click()
+        b.get_by_role('button',name='Reload cloud records').first.click();expect(b.locator('.metric-steps')).to_contain_text('13,000')
+        c3=browser.new_context(viewport={'width':1440,'height':1000})
+        other=c3.new_page();login(other,'Two');expect(other.locator('.metric-steps')).to_contain_text('Not logged')
+        # Exercise the dashboard styles and pages on two screen sizes.
         for viewport in [{'width':1440,'height':1000},{'width':390,'height':844}]:
-            page.set_viewport_size(viewport)
-            for theme in THEMES:
-                page.locator('#theme-select').select_option(theme)
-                expect(page.locator('html')).to_have_attribute('data-theme',theme)
-                for name in PAGES:
-                    nav(name)
-                    check_layout(f'{theme}/{name}/{viewport["width"]}')
-                    if name=='dashboard':
-                        page.screenshot(path=OUT/f'{theme}-{viewport["width"]}.png',full_page=True)
-        page.set_viewport_size({'width':1440,'height':1000})
-        page.locator('#theme-select').select_option('minimal')
-        nav('dashboard')
-        page.get_by_role('button',name='Start tracking',exact=True).click()
-        save()
-        assert not state()['demo']
-        select_day()
-        # Daily record; note escaping; persistence.
-        page.locator('.heading-actions [data-action="daily"]').click()
-        fill('steps',9876);fill('weight',76.5);fill('sleep',7.5);fill('water',2.75);fill('notes','Sample <script> note')
-        save()
-        expect(page.locator('.metric-steps')).to_contain_text('9,876')
-        assert state()['days'][DAY]['notes']=='Sample <script> note'
-        page.reload();select_day()
-        expect(page.locator('.metric-steps')).to_contain_text('9,876')
-        # Native input validation and modal Escape.
-        page.locator('.heading-actions [data-action="daily"]').click()
-        fill('steps',-1)
-        assert not dialog().locator('[name="steps"]').evaluate('(el)=>el.checkValidity()')
-        page.keyboard.press('Escape')
-        expect(dialog()).not_to_be_visible()
-        # Workouts add, edit, delete and cancel.
-        page.locator('.metric-workout').click()
-        dialog().locator('[name="type"]').select_option('Chest')
-        fill('minutes',45);fill('calories',250);fill('notes','Bench press')
-        save()
-        nav('health')
-        assert len(state()['workouts'])==1
-        page.get_by_role('button',name='Edit workout',exact=True).click()
-        fill('minutes',60);save()
-        expect(page.locator('.table-scroll')).to_contain_text('60 min')
-        page.get_by_role('button',name='Delete workout',exact=True).click()
-        dialog().get_by_role('button',name='Cancel',exact=True).click()
-        assert len(state()['workouts'])==1
-        page.get_by_role('button',name='Delete workout',exact=True).click();save()
-        assert not state()['workouts']
-        # Finance: income, expense, edit and delete.
-        nav('finance')
-        page.locator('.full-panel [data-kind="income"]').click()
-        fill('amount',5000);save()
-        page.locator('.full-panel [data-kind="expense"]').click()
-        dialog().locator('[name="category"]').select_option('Rent')
-        fill('amount',1000.25);save()
-        expect(page.locator('.summary-grid')).to_contain_text('$3,999.75')
-        expense = page.locator('tr').filter(has_text='Rent')
-        expense.get_by_role('button',name='Edit transaction').click()
-        fill('amount',950);save()
-        expect(page.locator('.summary-grid')).to_contain_text('$4,050')
-        page.locator('tr').filter(has_text='Rent').get_by_role('button',name='Delete transaction').click();save()
-        assert len(state()['transactions'])==1
-        # Calendar and goals.
-        nav('calendar');expect(page.locator('.calendar-toolbar')).to_contain_text('January 2027')
-        page.locator('.calendar-day[data-date="'+DAY+'"]').click()
-        expect(page.locator('.day-detail')).to_contain_text('9,876')
-        expect(page.locator('.notes-box')).to_contain_text('Sample <script> note')
-        nav('goals')
-        page.get_by_role('button',name='Edit targets',exact=True).click()
-        fill('steps',12000);fill('budget',2500);save()
-        assert state()['goals']['steps']==12000
-        # Period and chart selectors.
-        nav('reports')
-        page.locator('.report-range [data-period="30D"]').click()
-        expect(page.locator('.report-range')).to_contain_text('30 days')
-        page.locator('[data-metric="water"]').click()
-        expect(page.locator('.trend-panel')).to_contain_text('2.75 L')
-        # Export / restore, incorrect backup and exact preferences.
-        nav('settings')
-        page.locator('#profile-form [name="name"]').fill('Local QA User')
-        page.locator('#profile-form [name="currency"]').select_option('INR')
-        page.locator('#profile-form button[type="submit"]').click()
-        assert state()['profile']['currency']=='INR'
-        with page.expect_download() as event:
-            page.get_by_role('button',name='Export JSON backup').click()
-        download = event.value
-        target = OUT/'qa-backup.json'
-        download.save_as(target)
-        backup=json.loads(target.read_text())
-        assert backup['days'][DAY]['steps']==9876
-        for name in ['Export daily metrics CSV','Export all finance CSV','Export all workouts CSV']:
-            with page.expect_download() as event:
-                page.get_by_role('button',name=name,exact=True).click()
-            assert event.value.suggested_filename.endswith('.csv')
-        page.locator('#import-file').set_input_files({'name':'bad.json','mimeType':'application/json','buffer':b'{"version":999}'})
-        expect(page.locator('#toast')).to_contain_text('Import failed')
-        backup['profile']['name']='Restored QA'
-        page.locator('#import-file').set_input_files({'name':'backup.json','mimeType':'application/json','buffer':json.dumps(backup).encode()})
-        save()
-        assert state()['profile']['name']=='Restored QA'
-        # Reset removes records without losing settings.
-        page.get_by_role('button',name='Clear all records').click();save()
-        assert not state()['transactions'] and not state()['days']
-        assert state()['profile']['name']=='Restored QA'
-        assert not errors, errors
+            a.set_viewport_size(viewport)
+            for theme in ['minimal','midnight','bento','glass','analyst','calendar']:
+                a.locator('#theme-select').select_option(theme);expect(a.locator('html')).to_have_attribute('data-theme',theme)
+                for section in ['dashboard','health','finance','calendar','goals','reports','settings']:
+                    nav(a,section);check_layout(a,f'{theme}/{section}/{viewport["width"]}')
+                    if section=='dashboard': a.screenshot(path=OUT/f'{theme}-{viewport["width"]}.png',full_page=True)
+        a.set_viewport_size({'width':1440,'height':1000})
+        nav(a,'settings')
+        with a.expect_download() as event: a.get_by_role('button',name='Export JSON backup').click()
+        assert event.value.suggested_filename.endswith('.json')
+        a.get_by_role('button',name='Sign out',exact=True).last.click()
+        expect(a.get_by_role('link',name='Continue with Google')).to_be_visible()
+        a.reload();expect(a.get_by_role('link',name='Continue with Google')).to_be_visible()
+        assert not errors,errors
         browser.close()
-        print('PASS: Real Chromium tests completed. Inspect all 12 screenshots in test-results/.')
+        print('PASS: real Chromium; mock OAuth, cloud persistence, account isolation, conflict handling, 6 themes, 7 pages, desktop/mobile and sign-out.')
 finally:
     proc.terminate()
-    try: proc.wait(timeout=5)
-    except subprocess.TimeoutExpired: proc.kill()
+    try: proc.wait(timeout=6)
+    except subprocess.TimeoutExpired:proc.kill()

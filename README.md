@@ -1,130 +1,78 @@
-# Life Analytics 2027
+# Life Analytics 2027 · Cloud v2
 
-A responsive, local-first dashboard for personal health, activity and finances. Six switchable design styles share exactly the same data.
+The six dashboard designs, daily health entries, workouts, expenses, salary, calendar, goals, and reports from v1, with private Google sign-in and persistent Neon Postgres storage.
 
-## Quick start
+## Deploy to your existing Vercel project
 
-1. Extract the ZIP.
-2. Install a current Node.js LTS release (Node 18 or later; a current LTS is recommended).
-3. Open a terminal in the extracted `life-analytics-2027` folder, where `package.json` is located.
-4. Run:
+1. In Vercel, open the existing project and use Storage / Marketplace to provision a Neon Postgres integration. Create a dedicated database and connect it to the Production environment. Verify that the integration added `DATABASE_URL` (the app also supports `POSTGRES_URL`).
+2. Open the Neon database SQL Editor. Run the complete [db/schema.sql](db/schema.sql) script. It creates four tables and can safely be run again. Alternatively run the local migration command below.
+3. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project. Open **Google Auth Platform**. Configure Branding and Audience; for personal Gmail accounts select External. While the app is in Testing, add your own Google email under Test users. Under Clients create an OAuth client of type **Web application**. In Authorized redirect URIs enter:
+   
+   `https://YOUR-EXACT-VERCEL-DOMAIN/api/auth/callback`
+   
+   Use your actual stable production domain, without a trailing slash after callback. Optionally add `http://localhost:5173/api/auth/callback` for local development. The app requests only openid, email, and profile.
+4. In Vercel project Settings > Environment Variables, set the following for Production:
+   
+   | Variable | Value |
+   | --- | --- |
+   | APP_URL | Exact HTTPS production origin, e.g. `https://life-analytics-example.vercel.app` |
+   | GOOGLE_CLIENT_ID | Google OAuth web client ID |
+   | GOOGLE_CLIENT_SECRET | Google OAuth web client secret (sensitive) |
+   | ALLOWED_GOOGLE_EMAILS | Your verified Gmail address. Separate additional permitted accounts with commas. |
+   | DATABASE_URL | Neon connection string, typically provided by the integration (sensitive) |
 
-   ```sh
-   npm install
-   npm run dev
-   ```
+   Do not commit real credentials or paste them into chat. Do not set secrets in client-side environment variables. No separate authentication secret is required: sessions use random opaque tokens stored as hashes in Postgres.
+5. Merge the source files into your existing Git repository (preserve the .git directory, and review any custom changes). Commit and push. Set Vercel Framework Preset to Other, Node.js version to 22.x, Build Command to `npm run build`, Output Directory to `dist`, and use the repository root as Root Directory. The included vercel.json supplies the build and response headers. Vercel deploys the root api/ functions separately. If you change any environment variable, redeploy Production.
+6. Visit the exact configured APP_URL. Sign in using the permitted account. Add a test daily record, reload, and open the same URL in another browser or on your phone. Sign in with the same account and verify the record. Sign out. Verify that unapproved accounts cannot sign in.
 
-5. Visit **http://localhost:5173**. You can also run `npm run build` then `npm start -- --dist` for the production build.
+Official references: [Vercel storage](https://vercel.com/docs/storage), [Neon on Vercel](https://neon.com/docs/guides/vercel), [Google OAuth web server apps](https://developers.google.com/identity/protocols/oauth2/web-server), [Vercel environment variables](https://vercel.com/docs/environment-variables).
 
-The included `dist/` directory is the prebuilt production output. For a basic offline preview, open `dist/index.html` directly in a current browser. Browser storage behavior for file URLs can vary, so use the local HTTP server for real tracking and testing.
+## Local development
 
-The dashboard opens with clearly marked illustrative demo data. Click **Start tracking** to remove the sample records and start with a blank workspace. All sample records, including any records added before leaving demo mode, will be removed. Your selected style and target preferences are retained.
+Use Node.js 22.x.
 
-## Features
+```bash
+npm ci
+cp .env.example .env.local
+```
 
-- Overview with steps, weight, sleep, water, workouts, monthly expenses, salary and cash flow.
-- Six designs: Apple-inspired minimal (original branding), premium dark, Bento grid, glassmorphism, professional analytics, and calendar-centric.
-- Daily log with editable records, notes and date navigation. A blank metric means unlogged, not zero.
-- Multiple workouts per day, with category, duration, optional calories and exercise notes.
-- Income and expense transactions with category, amount, date and notes. Add, edit and delete.
-- Monthly cash flow, spending breakdown, budget usage, salary received, savings rate and year-to-date net savings.
-- Seven-day, 30-day, 90-day and year-to-date trends; calendar with day-by-day records.
-- Custom goals for steps, target weight, sleep, hydration, workout days, expenses and net savings.
-- Full JSON backup and restore. Separate CSV exports for daily metrics, workouts and finances.
-- Preferences: display name, styling and currency display.
-- Responsive desktop, tablet and mobile layouts.
+Set the values above in .env.local; for local development set APP_URL to http://localhost:5173 and add that callback URI to the Google client. Use a separate Neon development database, not the production database, if you plan to write test records.
 
-## Data model and privacy
+```bash
+npm run db:migrate
+npm run dev
+```
 
-This app intentionally has no login, cloud database, API key, health integration or bank integration. All data is manually entered and stored in the current browser's localStorage. The website's static code can be publicly reachable, but the records you enter are not uploaded to the host.
+Open http://localhost:5173. Keep .env.local private (gitignored). If using Windows PowerShell, use `Copy-Item .env.example .env.local` instead of cp.
 
-Important: localStorage is not encrypted and is available to a person or software that can access the same browser profile. The data belongs to the exact site origin (protocol, hostname and port). Your local development data will not automatically appear on Vercel, a different device, a new domain, or a different browser. Use Settings → Export JSON backup and Import JSON backup to transfer your data. Keep backups in a private, secure location. Clearing browser site data deletes records.
+## Existing v1 data
 
-The app starts with demo records solely to show the visual design. Those records are fictional. The profile name and goals are configurable. Changing currency changes display labels, not the underlying amounts; it does not perform currency conversion.
+A signed-in account starts empty. Existing v1 browser data is not automatically uploaded. In the same browser and at the same origin where the old data is stored, open Settings and use **Import previous browser data** after creating a JSON backup. Alternatively export a JSON backup from v1 before deploying and import it from Settings in v2. Import replaces the current dashboard after confirmation. Export and inspect the backup before removing old browser data. Records in different browsers are not automatically combined.
 
-Financial totals show transactions that you actually enter, through the selected date. Cash flow is total income less total expenses; it is not bank balance or investment net worth. Monthly budget and annual savings are editable preferences. Health targets are tracking preferences, not medical advice. The selected-day score averages recorded steps, water, sleep, and completed workout goal percentages. Missing metrics are excluded and each component is capped at 100%. Weekly workout frequency counts distinct workout days, while workout history counts individual sessions.
+## Design and security
 
-## Deploy to Vercel with your own account
+- Google OAuth authorization code flow with PKCE, state, nonce, and verified ID tokens. Only the configured approved Google accounts can sign in.
+- Server-managed sessions, HttpOnly cookies, Secure cookies in production, and logout that revokes the server-side session.
+- Every dashboard read/write resolves the account from its authenticated session; clients cannot choose another user's identity.
+- Postgres stores one versioned JSONB dashboard document per Google subject, suitable for a personal dashboard. There is a 3 MB request limit. This is not a normalized data warehouse.
+- Changes are saved to Neon on each successful update. Other devices see the latest record on login or reload. There is no continuous cross-device push or offline synchronization. Concurrent changes result in a conflict, not a silent overwrite.
+- Existing user-entered data is sensitive. Access is account-restricted, but there is no application-level end-to-end encryption. Keep the provider account secured, and export backups periodically. No automatic health platform or bank integrations.
 
-### Recommended: GitHub import
+## Testing
 
-1. Create a new repository on GitHub (private is preferable).
-2. Upload the contents of the extracted project folder into the repository root. At root level, you should see `package.json`, `vercel.json`, `index.html`, `build.mjs`, `src/` and `tests/`.
-   - Do not upload the ZIP itself, personal JSON backups or `node_modules/`.
-   - The generated `dist/` directory can be ignored in Git because Vercel rebuilds it.
-3. Sign in to https://vercel.com under your own account.
-4. Open your dashboard and choose **Add New → Project** (or New Project).
-5. Connect GitHub if prompted. Select and import your new repository.
-6. Verify the settings:
-
-   | Setting | Value |
-   |---|---|
-   | Framework Preset | Other |
-   | Root Directory | repository root (the folder containing package.json) |
-   | Install Command | default (no third-party app dependencies) |
-   | Build Command | npm run build |
-   | Output Directory | dist |
-   | Environment Variables | none |
-
-   The included `vercel.json` already defines the build command and output folder, along with security headers.
-7. Click **Deploy**. Open the assigned `.vercel.app` URL after the build succeeds.
-8. Verify the dashboard loads and switch to your preferred theme. Start tracking when ready. To move local records, export your backup from localhost and import it in the deployed dashboard. Never put personal backups into GitHub or the deployment folder.
-
-Vercel references:
-- https://vercel.com/docs/git
-- https://vercel.com/docs/builds/configure-a-build
-
-### Optional: command-line deployment
-
-If you prefer, run `npx vercel` from the extracted project directory, sign in, follow Vercel's linking prompts, verify the configuration above, then run `npx vercel --prod` to publish to production. This requires installing the Vercel CLI when prompted.
-
-## Tests
-
-### Automated code tests (no third-party app dependencies)
-
-```sh
+```bash
+npm ci
 npm test
 ```
 
-This runs the production build, core logic tests, and a simulated-DOM integration harness on the built JavaScript bundle. It checks calculations, date boundaries, missing/zero values, security escaping, data validation, all six themes and seven pages, add/edit/delete workflows, preference changes, backup import/export, corrupted or unavailable storage, and more.
+The tests include application calculations, validation, simulated authentication, embedded real PostgreSQL SQL behavior, account isolation, session and state enforcement, and client synchronization.
 
-### Real Chromium browser suite
+For real browser QA, install Python and Playwright:
 
-For a complete rendering/interaction check on your own machine:
-
-```sh
+```bash
 python -m pip install playwright
 python -m playwright install chromium
 python tests/browser_test.py
 ```
 
-The script builds the production output, starts a temporary local server, opens a fresh Chromium browser profile, and runs desktop/mobile layout and interaction checks. It visits all six themes and seven pages, checks horizontal overflow, verifies record workflows and downloads, and saves 12 full-page screenshots in `test-results/`. On Windows, use `py` instead of `python` if needed. You may set `CHROMIUM_EXECUTABLE` to the path of a compatible locally installed Chromium binary.
-
-Browser suite status at delivery: **not executed end-to-end**. The build environment did not have a functioning Chromium executable, and its connected browser could not reach the local server. The code and simulated-DOM tests passed. Inspect the screenshots and browser test results before deploying.
-
-### Manual acceptance checklist
-
-- Check every design at laptop, desktop and phone widths. No card clipping or horizontal page overflow.
-- Confirm the seven sections navigate correctly and the mobile menu opens/closes.
-- Use Start tracking. Add a daily record, reload, verify it persists, and edit/clear it.
-- Log two workouts on the same date; verify two sessions but one distinct workout day.
-- Record income and multiple categorized expenses. Verify the totals, budget and net cash flow.
-- Change the calendar date, including month/year boundaries; confirm the correct daily record.
-- Change goals and currency/style preferences; verify the dashboard updates.
-- Export a JSON backup. Clear records only after backing up. Restore the backup and confirm all records return.
-- Export all three CSV files and open them in a spreadsheet application.
-- Test with the browser console open. Review any JavaScript errors or failed resource requests.
-- Repeat a smoke test on the deployed Vercel URL. Confirm records are stored separately from localhost.
-
-## File map
-
-- `index.html`: development HTML shell.
-- `src/core.js`: date, formatting, analytics, validation, backup and CSV logic.
-- `src/ui.js`: icons, chart, panel and progress renderers.
-- `src/app.js`: screens, data entry, interactions and browser storage.
-- `src/styles.css`: responsive design and six theme/layout variants.
-- `build.mjs`: builds the production bundle into `dist/`.
-- `server.mjs`: dependency-free local static server.
-- `vercel.json`: deployment configuration and security headers.
-- `tests/`: core, simulated-DOM integration and real browser tests.
-- `QA_REPORT.md`: recorded test results and limitations.
+The browser suite runs a local **test-only** OAuth provider with an isolated embedded Postgres instance. It does not use your credentials or production data. See QA_REPORT.md for scope and live-deployment checks.

@@ -1,22 +1,19 @@
-# Life Analytics 2027: QA report
+# Life Analytics 2027 Cloud v2 — test report
 
-## Executed results
+## Automated checks
+- `npm test`: 40 tests covering original dashboard calculations and validation, backend authentication/security/SQL persistence, and simulated frontend cloud state.
+- Real Chromium browser: mock Google identity provider, embedded PostgreSQL; sign-in, health entry, reload persistence, same-account access across two browser contexts, account isolation, stale-write conflict detection and recovery, all six themes across all seven pages on desktop (1440px) and phone (390px), JSON backup, sign-out and signed-out reload. Layout checks include page overflow and clipped glance values. The test does not use genuine Google OAuth or a hosted Neon database.
+- Build: static output in dist plus Vercel API handlers at root api/.
 
-| Check | Status |
-|---|---|
-| Production build | PASS |
-| Production JavaScript syntax | PASS |
-| Local production HTTP smoke test (HTML, JavaScript, CSS, favicon, CSP, 404) | PASS |
-| Logic and data model tests | 19/19 PASS |
-| Simulated-DOM integration tests running built production bundle | 11/11 PASS |
-| Total automated code and integration tests | 30/30 PASS |
-| Real Chromium desktop/mobile visual and end-to-end tests | NOT COMPLETED: browser unavailable in the test environment |
-| Vercel live deployment | NOT PERFORMED: intentionally left for owner's account |
+## Required production acceptance checks
+1. Confirm the Neon schema is initialized; all four la_* tables exist.
+2. Open the configured stable Vercel HTTPS URL; Google sign-in should complete without a redirect mismatch.
+3. Try an allowed Google account, then an account that is not approved; confirm the latter is denied.
+4. Log daily steps, weight, sleep and water, a workout, one expense and one salary payment; reload and verify the saved entries. Verify access from another signed-in device.
+5. Test a simultaneous update from two devices; the stale write should be rejected and reload should fetch the latest state.
+6. Confirm sign-out; API access must require a new session.
+7. If migrating v1 records, make a JSON backup first and verify counts after import.
 
-Executed tests cover date validation, leap dates, date ranges, 7/30/90-day and YTD periods, averaging recorded values and preserving zero, latest metric, finance math, salary versus other income, negative cash flow, workout frequency/streak, target progress, formatting, backup validation, duplicate IDs, invalid ranges/categories, CSV escaping, HTML escaping, all six theme renders and seven page renders, daily log editing and clearing, transaction/workout create-edit-delete, confirmation cancellation, target and preferences updates, navigation, report selectors, exports and JSON restore, corrupt browser storage protection, simulated quota failures, and mobile navigation markup.
+Actual Google OAuth, a hosted Neon connection, the Vercel production runtime and deployment have not been verified because live credentials and a configured project were unavailable. The package does not include any customer credentials or live data. 
 
-The first real Chromium launch failed because the local Chromium executable was absent. The remote browser couldn't reach the temporary local server. This means the application was not visually inspected in a real browser, and cross-browser rendering, native file picker/download behavior and actual Vercel service integration were not verified. The included Python Playwright suite is designed to complete the real-browser tests locally and save desktop/mobile screenshots. No claim of exhaustive visual validation is made.
-
-## Pre-deployment requirements
-
-Run the Playwright suite in a machine with Chromium available and inspect the 12 saved screenshots. Complete the manual acceptance checklist in README.md. The app relies on localStorage and should be backed up regularly. It does not sync between devices or provide authentication.
+- Local HTTP smoke test: frontend and JS returned 200; missing config APIs returned 503; direct server source, DB schema and .env requests returned 404.

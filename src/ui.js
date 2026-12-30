@@ -34,6 +34,7 @@ const paths={
   palette:'<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2c0-1.2-1-1.4-1-2.5 0-.9.9-1.5 1.8-1.5H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9Z"/><circle cx="7.5" cy="10" r=".8"/><circle cx="12" cy="7" r=".8"/><circle cx="16.5" cy="10" r=".8"/>',
   shield:'<path d="m12 3 8 3v6c0 5-4.4 8-8 10-3.6-2-8-5-8-10V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  logout:'<path d="M10 17l5-5-5-5m5 5H3m13-9h5v18h-5"/>',
   reset:'<path d="M3 11a9 9 0 1 1 3 8m-3-8V4m0 7h7"/>',
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'
 };

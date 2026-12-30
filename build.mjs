@@ -1,6 +1,6 @@
 import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 // Bundle the three known local modules as a classic script. This makes the
-// production build usable from static hosting and as an offline file preview.
+// production frontend static while API routes provide authenticated cloud storage.
 const read = p => readFile(p,'utf8');
 function moduleBody(source) {
   const exports=[...source.matchAll(/^export (?:const|function) (\w+)/gm)].map(m=>m[1]);

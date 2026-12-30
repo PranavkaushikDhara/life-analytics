@@ -4,12 +4,53 @@ const app=document.querySelector('#app'),dialog=document.querySelector('#dialog'
 const themes={minimal:'Minimal',midnight:'Premium dark',bento:'Bento grid',glass:'Glassmorphism',analyst:'Professional',calendar:'Calendar-centric'};
 const nav=[['dashboard','dashboard','Overview'],['health','health','Health & fitness'],['finance','finance','Finances'],['calendar','calendar','Calendar'],['goals','goals','Goals & targets'],['reports','reports','Reports'],['settings','settings','Settings']];
 const pageNames=Object.fromEntries(nav.map(([k,,n])=>[k,n]));
-let state, storageWarning='', storageLocked=false, page='dashboard', selected=C.dateKey(), period='7D', chartMetric='steps', mobileNav=false, modalFocus=null, toastTimer;
-try {
-  const saved=localStorage.getItem(C.KEY);
-  if(saved){try{state=C.validateState(JSON.parse(saved));}catch(err){storageLocked=true;throw err;}}else state=C.demoState(selected);
-  if(!saved)localStorage.setItem(C.KEY,JSON.stringify(state));
-} catch(e) {state=C.blankState();storageWarning=storageLocked?'Existing saved data could not be read. It will not be overwritten until you explicitly restore a backup or clear records in Settings.':'Browser storage is unavailable. Export a backup before leaving.';}
+let state=null, account=null, revision=null, updatedAt=null, storageWarning='', syncBusy=false, conflict=false, pendingDraft=null;
+let page='dashboard', selected=C.dateKey(), period='7D', chartMetric='steps', mobileNav=false, modalFocus=null, toastTimer;
+const authMessages={cancelled:'Google sign-in was cancelled. You can try again.',invalid:'Sign-in could not be verified. Start a new Google sign-in.',not_allowed:'This Google account is not on the approved account list.',unavailable:'The sign-in service is temporarily unavailable.'};
+let legacy=null;
+try{const raw=localStorage.getItem(C.KEY);if(raw)legacy=C.validateState(JSON.parse(raw));}catch{/* Legacy data is untouched. */}
+function loginView(message='',configured=true){
+  document.documentElement.dataset.theme='minimal';
+  document.title='Sign in · Life Analytics 2027';
+  app.innerHTML='<main class="auth-screen" id="main"><div class="auth-layout"><section class="auth-intro"><div class="auth-brand"><span class="brand-mark">'+icon('logo',26)+'</span><span>Life Analytics <strong>2027</strong></span></div><div><h1>Your life.<br>Your progress.</h1><p>Track activity, health and money in a single private workspace.</p><div class="auth-metrics"><span>'+icon('steps',18)+' Activity</span><span>'+icon('health',18)+' Health</span><span>'+icon('finance',18)+' Finance</span></div></div><div class="auth-bottom">'+icon('shield',18)+' Your records are tied to your Google account.</div></section><section class="auth-card"><span class="auth-icon">'+icon('shield',30)+'</span><h2>Welcome back</h2><p class="muted">Sign in with an approved Google account to access your dashboard on any device.</p>'+(message?'<div class="auth-alert" role="alert">'+esc(message)+'</div>':'')+(configured?'<a class="google-signin" href="/api/auth/login"><span class="google-g" aria-hidden="true">G</span> Continue with Google '+icon('right',18)+'</a>':button('Try again','reload-cloud','reset','primary'))+'<p class="auth-note">Google verifies your identity. Life Analytics stores your records in its own private database. No Google Drive, Gmail or financial permissions are requested.</p></section></div></main>';
+}
+function loadingView(){document.documentElement.dataset.theme='minimal';app.innerHTML='<main class="auth-screen" id="main"><div class="loading-card"><span class="brand-mark">'+icon('logo',25)+'</span><h2>Life Analytics 2027</h2><p class="muted">Connecting to your private workspace…</p><span class="spinner" aria-label="Loading"></span></div></main>';}
+async function loadCloud({initial=false}={}){
+  if(syncBusy)return;
+  syncBusy=true;
+  if(initial)loadingView();
+  else if(dialog.open)closeModal(true);
+  try{
+    const response=await fetch('/api/dashboard',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+    if(response.status===401){state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';const e=new URLSearchParams(window.location.search).get('authError');loginView(authMessages[e]??'');if(e)window.history.replaceState(null,'','/');return;}
+    if(!response.ok){
+      if(!state)loginView('The cloud service is not configured or temporarily unavailable. Verify the Vercel environment variables and database migration.',false);
+      else {storageWarning='Could not load the latest cloud records. Your displayed data may be out of date.';conflict=true;render();}
+      return;
+    }
+    const data=await response.json();
+    const next=C.validateState(data.state);
+    if(!data.account||typeof data.account.email!=='string'||!Number.isInteger(data.revision)||data.revision<0)throw Error('Invalid cloud response');
+    account=data.account;state=next;revision=data.revision;updatedAt=data.updatedAt;storageWarning='';conflict=false;
+    if(initial)pendingDraft=null;
+    render();
+    if(!initial)notify('Latest cloud records loaded.');
+  }catch{
+    if(!state)loginView('Unable to connect. Check your internet connection and cloud configuration, then try again.',false);
+    else {storageWarning='Cloud connection failed. No records were overwritten.';conflict=true;render();}
+  }finally{syncBusy=false;}
+}
+async function signOut(){
+  if(syncBusy)return;
+  if(pendingDraft&&!window.confirm('There is an unsaved change. Export it first or continue signing out without it.'))return;
+  syncBusy=true;
+  try{
+    const response=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)throw Error('Sign out failed');
+    state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';page='dashboard';loginView();notify('Signed out.');
+  }catch{notify('Sign-out could not be confirmed. Please try again.',true);}
+  finally{syncBusy=false;}
+}
 const currency=()=>state.profile.currency;
 const cash=n=>C.money(n,currency());
 const current=()=>C.getDay(state,selected);
@@ -19,26 +60,52 @@ const button=(label,act,ico='',cls='secondary',extra='')=>'<button type="button"
 const iconBtn=(label,act,ico,extra='')=>'<button type="button" class="icon-btn" aria-label="'+esc(label)+'" title="'+esc(label)+'" data-action="'+act+'" '+extra+'>'+icon(ico,18)+'</button>';
 const option=(v,label,selectedValue)=>'<option value="'+esc(v)+'" '+(v===selectedValue?'selected':'')+'>'+esc(label)+'</option>';
 function notify(msg,error=false){toast.textContent=msg;toast.className='visible '+(error?'error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.className='',4500);}
-function save(next,message){
-  try{state=C.validateState(next);}catch(e){if(dialog.open)dialog.querySelector('#form-error').textContent=e.message;notify(e.message,true);return false;}
-  try{if(storageLocked)throw Error('Storage locked');localStorage.setItem(C.KEY,JSON.stringify(state));storageWarning='';}
-  catch(e){storageWarning=storageLocked?'Existing saved data is protected. Changes are in memory only. Restore a backup or clear records in Settings to unlock storage.':'Browser storage is unavailable or full. Changes are held in memory only. Export a JSON backup before closing.';}
-  render();if(message)notify(storageWarning?message+' (Not saved to browser storage.)':message,!!storageWarning);return true;
+async function save(next,message){
+  if(syncBusy){notify('A cloud update is already in progress.',true);return false;}
+  if(conflict){notify('Reload the latest cloud records before saving.',true);return false;}
+  let clean;
+  try{clean=C.validateState(next);}catch(e){if(dialog.open)dialog.querySelector('#form-error').textContent=e.message;notify(e.message,true);return false;}
+  const body=JSON.stringify({revision,state:clean});
+  if(new TextEncoder().encode(body).byteLength>3*1024*1024){notify('Dashboard exceeds the 3 MB cloud limit.',true);return false;}
+  syncBusy=true;
+  try{
+    const response=await fetch('/api/dashboard',{method:'PUT',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json'},body});
+    if(response.status===401){
+      state=null;account=null;revision=null;pendingDraft=null;conflict=false;closeModal(true);loginView('Your session expired. Sign in again; the unsaved change was not stored.');return false;
+    }
+    if(response.status===409){
+      pendingDraft=clean;conflict=true;storageWarning='Another device changed the dashboard. Your attempted change was not saved. Export the unsaved draft if needed, then reload the latest cloud records.';
+      render();if(dialog.open)dialog.querySelector('#form-error').textContent=storageWarning;notify('Cloud conflict. No data overwritten.',true);return false;
+    }
+    if(!response.ok){
+      let err;try{err=await response.json();}catch{}
+      if(response.status===400||response.status===413||response.status===415){const msg=err?.message||'The server rejected this record.';if(dialog.open)dialog.querySelector('#form-error').textContent=msg;notify(msg,true);render();return false;}
+      throw new Error('Unable to confirm the cloud save');
+    }
+    const data=await response.json(),saved=C.validateState(data.state);
+    if(!Number.isInteger(data.revision)||data.revision!==revision+1)throw Error('Unexpected revision');
+    state=saved;revision=data.revision;updatedAt=data.updatedAt;pendingDraft=null;storageWarning='';conflict=false;render();
+    if(message)notify(message+' Synced to cloud.');return true;
+  }catch{
+    pendingDraft=clean;conflict=true;storageWarning='Cloud save could not be confirmed. Export the unsaved draft if needed, then reload cloud records before making another change.';
+    render();if(dialog.open)dialog.querySelector('#form-error').textContent=storageWarning;notify('Save not confirmed. Reload before retrying.',true);return false;
+  }finally{syncBusy=false;}
 }
-function replace(next,message){storageLocked=false;return save(next,message);}
-function mutate(fn,message){const next=structuredClone(state);fn(next);return save(next,message);}
+function replace(next,message){return save(next,message);}
+function mutate(fn,message){if(!state)return false;const next=structuredClone(state);fn(next);return save(next,message);}
 function initials(){return state.profile.name.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()).join('');}
 function greet(){const h=new Date().getHours();return h<12?'Good morning':h<18?'Good afternoon':'Good evening';}
 function navHTML(){return nav.map(([k,ico,label])=>'<button type="button" class="nav-item '+(page===k?'active':'')+'" data-action="navigate" data-page="'+k+'" aria-label="'+esc(label)+'" '+(page===k?'aria-current="page"':'')+'>'+icon(ico,21)+'<span>'+label+'</span></button>').join('');}
 function render(){
+  if(!state||!account){loginView();return;}
   document.documentElement.dataset.theme=state.profile.theme;
   document.title=pageNames[page]+' · Life Analytics 2027';
   const theme=state.profile.theme, defaultTitle=page==='dashboard'?greet()+', '+state.profile.name.split(/\s+/)[0]:pageNames[page];
-  app.innerHTML='<div class="shell">'+(mobileNav?'<button class="nav-scrim" type="button" data-action="toggle-nav" aria-label="Close navigation"></button>':'')+'<aside class="sidebar '+(mobileNav?'open':'')+'"><div class="brand"><span class="brand-mark">'+icon('logo',25)+'</span><span><strong>Life Analytics</strong><small>2027</small></span>'+iconBtn('Close navigation','toggle-nav','close','data-nav-close')+'</div><nav aria-label="Main navigation">'+navHTML()+'</nav><div class="sidebar-foot"><div class="local-badge">'+icon('shield',17)+'<span>Private workspace<small>Stored on this device</small></span></div><button class="profile-mini" data-action="navigate" data-page="settings"><span class="avatar">'+esc(initials())+'</span><span><strong>'+esc(state.profile.name)+'</strong><small>Personal dashboard</small></span>'+icon('right',16)+'</button></div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left">'+iconBtn('Toggle navigation','toggle-nav','menu')+'<span class="breadcrumb">Life Analytics <span>/</span> '+esc(pageNames[page])+'</span></div><div class="topbar-controls"><label class="theme-picker">'+icon('palette',17)+'<select id="theme-select" aria-label="Dashboard style">'+Object.entries(themes).map(([k,v])=>option(k,v,theme)).join('')+'</select></label><div class="date-picker">'+iconBtn('Previous day','date-prev','left')+'<label class="date-input-label">'+icon('calendar',18)+'<input type="date" id="selected-date" aria-label="Selected date" min="1900-01-01" max="2200-12-31" value="'+selected+'"></label>'+iconBtn('Next day','date-next','right')+'</div>'+button('Today','today','','secondary','aria-label="Go to today"')+'</div></header><main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">'+(page==='dashboard'?'YOUR PERSONAL DASHBOARD':esc(fmtDate()))+'</div><h1>'+esc(defaultTitle)+'</h1><p>'+esc(page==='dashboard'?'Your health, fitness and finances in one place.':{health:'Track your daily activity, recovery and workouts.',finance:'Understand what comes in, what goes out and what remains.',calendar:'Review your daily records across the month.',goals:'Set your own targets and monitor progress.',reports:'Explore your recorded data over time.',settings:'Manage your profile, goals and local data.'}[page])+'</p></div><div class="heading-actions">'+button('Log daily metrics','daily','plus','primary')+'</div></div>'+
-  (storageWarning?'<div class="warning" role="alert">'+icon('info',20)+esc(storageWarning)+'</div>':'')+
+  app.innerHTML='<div class="shell">'+(mobileNav?'<button class="nav-scrim" type="button" data-action="toggle-nav" aria-label="Close navigation"></button>':'')+'<aside class="sidebar '+(mobileNav?'open':'')+'"><div class="brand"><span class="brand-mark">'+icon('logo',25)+'</span><span><strong>Life Analytics</strong><small>2027</small></span>'+iconBtn('Close navigation','toggle-nav','close','data-nav-close')+'</div><nav aria-label="Main navigation">'+navHTML()+'</nav><div class="sidebar-foot"><div class="local-badge">'+icon('shield',17)+'<span>Private workspace<small>Synced to your account</small></span></div><button class="profile-mini" data-action="navigate" data-page="settings"><span class="avatar">'+esc(initials())+'</span><span><strong>'+esc(state.profile.name)+'</strong><small>'+esc(account.email)+'</small></span>'+icon('right',16)+'</button>'+button('Sign out','logout','logout','secondary')+'</div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left">'+iconBtn('Toggle navigation','toggle-nav','menu')+'<span class="breadcrumb">Life Analytics <span>/</span> '+esc(pageNames[page])+'</span></div><div class="topbar-controls"><label class="theme-picker">'+icon('palette',17)+'<select id="theme-select" aria-label="Dashboard style">'+Object.entries(themes).map(([k,v])=>option(k,v,theme)).join('')+'</select></label><div class="date-picker">'+iconBtn('Previous day','date-prev','left')+'<label class="date-input-label">'+icon('calendar',18)+'<input type="date" id="selected-date" aria-label="Selected date" min="1900-01-01" max="2200-12-31" value="'+selected+'"></label>'+iconBtn('Next day','date-next','right')+'</div>'+button('Today','today','','secondary','aria-label="Go to today"')+'</div></header><main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">'+(page==='dashboard'?'YOUR PERSONAL DASHBOARD':esc(fmtDate()))+'</div><h1>'+esc(defaultTitle)+'</h1><p>'+esc(page==='dashboard'?'Your health, fitness and finances in one place.':{health:'Track your daily activity, recovery and workouts.',finance:'Understand what comes in, what goes out and what remains.',calendar:'Review your daily records across the month.',goals:'Set your own targets and monitor progress.',reports:'Explore your recorded data over time.',settings:'Manage your profile, goals and cloud records.'}[page])+'</p></div><div class="heading-actions">'+button('Log daily metrics','daily','plus','primary')+'</div></div>'+
+  (storageWarning?'<div class="warning cloud-warning" role="alert"><span>'+icon('info',20)+esc(storageWarning)+'</span><div>'+button('Reload cloud records','reload-cloud','reset','secondary')+(pendingDraft?button('Export unsaved draft','export-draft','download','secondary'):'')+'</div></div>':'')+
   (state.demo?'<div class="demo-banner"><div>'+icon('info',18)+'<span><strong>Demo mode</strong> · These are illustrative records, not your real data.</span></div>'+button('Start tracking','start-real','', 'secondary')+'</div>':'')+
   ({dashboard:dashboard,health:health,finance:financePage,calendar:calendarPage,goals:goalsPage,reports:reportsPage,settings:settingsPage}[page]())+
-  '<footer>Life Analytics 2027 <span>•</span> Personal data stays in this browser.</footer></main></div></div>';
+  '<footer>Life Analytics 2027 <span>•</span> '+(storageWarning?'Cloud sync needs attention.':'Saved to your Google-linked cloud workspace.')+'</footer></main></div></div>';
   // Add proper mobile-only class without duplicate attributes.
   const toggle=app.querySelector('.topbar-left [data-action="toggle-nav"]');toggle.classList.add('mobile-toggle');toggle.setAttribute('aria-expanded',String(mobileNav));
 }
@@ -149,8 +216,10 @@ function reportsPage(){
 }
 function settingsPage(){
  return '<div class="settings-grid">'+panel('Profile & appearance','<form id="profile-form" class="settings-form"><label>Display name<input name="name" maxlength="80" required value="'+esc(state.profile.name)+'"></label><label>Currency<select name="currency">'+C.CURRENCIES.map(x=>option(x,x,state.profile.currency)).join('')+'</select><small>Changes display currency only; amounts are not converted.</small></label><label>Dashboard style<select name="theme">'+Object.entries(themes).map(([k,v])=>option(k,v,state.profile.theme)).join('')+'</select></label><button class="btn primary" type="submit">'+icon('check',17)+'Save preferences</button></form>',{icon:'settings'})+
- panel('Backup & export','<p class="muted">Download a full JSON backup, then restore it on another device or save it before clearing browser data.</p><div class="settings-actions">'+button('Export JSON backup','export-json','download','primary')+button('Import JSON backup','import-json','upload','secondary')+'<input id="import-file" type="file" accept=".json,application/json" hidden>'+button('Export daily metrics CSV','export-daily','download','secondary')+button('Export all finance CSV','export-finance','download','secondary')+button('Export all workouts CSV','export-workout','download','secondary')+'</div>',{icon:'shield'})+
- panel('Local data','<div class="data-counts"><div><strong>'+Object.keys(state.days).length+'</strong><small>Days recorded</small></div><div><strong>'+state.workouts.length+'</strong><small>Workouts</small></div><div><strong>'+state.transactions.length+'</strong><small>Transactions</small></div></div><p class="muted">No server or sign-in is configured. Your records remain in this browser on this site origin; anyone using the same browser profile may be able to access them. Clearing site data deletes records.</p><div class="settings-actions">'+button('Clear all records','reset','trash','danger-btn')+button('Load sample records','load-demo','reset','secondary')+'</div>',{icon:'shield'})+
+ panel('Google account & sync','<div class="account-status"><span class="avatar">'+esc(initials())+'</span><div><strong>'+esc(account.name)+'</strong><small>'+esc(account.email)+'</small></div></div><p class="muted">Your dashboard is saved to the database for this Google account and reloaded when you sign in on another device. No cloud records are saved in browser localStorage.</p><div class="settings-actions">'+button('Reload cloud records','reload-cloud','reset','secondary')+button('Sign out','logout','logout','secondary')+'</div>',{icon:'shield'})+
+ panel('Backup & export','<p class="muted">Download a full JSON backup or restore a backup to your cloud account. CSV files can be opened in a spreadsheet.</p><div class="settings-actions">'+button('Export JSON backup','export-json','download','primary')+button('Import JSON backup','import-json','upload','secondary')+'<input id="import-file" type="file" accept=".json,application/json" hidden>'+button('Export daily metrics CSV','export-daily','download','secondary')+button('Export all finance CSV','export-finance','download','secondary')+button('Export all workouts CSV','export-workout','download','secondary')+(pendingDraft?button('Export unsaved draft','export-draft','download','secondary'):'')+'</div>',{icon:'download'})+
+ panel('Cloud records','<div class="data-counts"><div><strong>'+Object.keys(state.days).length+'</strong><small>Days recorded</small></div><div><strong>'+state.workouts.length+'</strong><small>Workouts</small></div><div><strong>'+state.transactions.length+'</strong><small>Transactions</small></div></div><p class="muted">Revision '+revision+' · '+esc(updatedAt?new Date(updatedAt).toLocaleString():'Cloud records ready')+'. Clearing records affects this account across devices.</p><div class="settings-actions">'+button('Clear all records','reset','trash','danger-btn')+button('Load sample records','load-demo','reset','secondary')+'</div>',{icon:'finance'})+
+ (legacy?panel('Previous browser version','<p class="muted">A dashboard from the older local-only version was found in this browser. It has not been uploaded. Import it only if it belongs to you. Import replaces the current cloud records; export a backup first if needed.</p><div class="settings-actions">'+button('Import previous browser data','import-legacy','upload','primary')+button('Export previous browser data','export-legacy','download','secondary')+button('Remove previous browser copy','remove-legacy','trash','danger-btn')+'</div>',{icon:'info'}):'')+
  panel('Goals & targets','<p class="muted">Manage daily health targets, weekly workout frequency, monthly spending and annual net savings.</p>'+button('Edit targets','edit-goals','edit','primary'),{icon:'goals'})+'</div>';
 }
 function field(label,name,type,value,attrs='',help=''){return '<label>'+esc(label)+'<input type="'+type+'" name="'+name+'" value="'+esc(value??'')+'" '+attrs+'>'+(help?'<small>'+esc(help)+'</small>':'')+'</label>';}
@@ -160,11 +229,18 @@ function modal(title,body,submitLabel='Save',submitFn=null,{wide=false, focus=''
   modalFocus=document.activeElement;
   dialog.className=wide?'wide':'';
   dialog.innerHTML='<div class="dialog-header"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconBtn('Close dialog','close','close')+'</div><form id="modal-form"><div class="dialog-body">'+body+'<p class="form-error" role="alert" id="form-error"></p></div><div class="dialog-footer">'+button('Cancel','close','','secondary')+'<button type="submit" class="btn primary">'+esc(submitLabel)+'</button></div></form>';
-  dialog.querySelector('form').addEventListener('submit',e=>{e.preventDefault();try{const result=submitFn?.(new FormData(e.target));if(result!==false)closeModal();}catch(err){dialog.querySelector('#form-error').textContent=err.message;}});
+  dialog.querySelector('form').addEventListener('submit',async e=>{
+    e.preventDefault();if(syncBusy)return;
+    const submit=e.target.querySelector('button[type="submit"]');if(submit)submit.disabled=true;
+    try{const result=await submitFn?.(new FormData(e.target));if(result!==false)closeModal(true);}
+    catch(err){if(dialog.open)dialog.querySelector('#form-error').textContent=err.message;}
+    finally{if(submit)submit.disabled=false;}
+  });
   if(!dialog.open)dialog.showModal();
   if(focus)dialog.querySelector('[name="'+focus+'"]')?.focus();
 }
-function closeModal(){if(dialog.open)dialog.close();}
+function closeModal(force=false){if(dialog.open&&(!syncBusy||force))dialog.close();}
+dialog.addEventListener('cancel',e=>{if(syncBusy)e.preventDefault();});
 dialog.addEventListener('close',()=>{if(modalFocus?.isConnected)modalFocus.focus();else app.querySelector('[data-action="daily"]')?.focus();modalFocus=null;});
 dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});
 function readNumber(form,k){const raw=String(form.get(k)??'').trim();if(!raw)return null;const n=Number(raw);if(!Number.isFinite(n))throw Error('Enter a valid number.');return n;}
@@ -212,6 +288,9 @@ function exportJSON(){download('life-analytics-backup-'+today()+'.json',JSON.str
 function action(e){
   const el=e.target.closest('[data-action]');if(!el)return;
   const a=el.dataset.action;
+  if(a==='reload-cloud'){if(!syncBusy)loadCloud({initial:!state});return;}
+  if(a==='logout'){signOut();return;}
+  if(!state||!account||syncBusy)return;
   switch(a){
     case 'navigate':switchPage(el.dataset.page);break;
     case 'toggle-nav':mobileNav=!mobileNav;render();break;
@@ -231,9 +310,13 @@ function action(e){
     case 'delete-workout':confirmModal('Delete workout?','This workout will be removed permanently unless you restore a previous backup.','Delete workout',()=>mutate(s=>{s.workouts=s.workouts.filter(x=>x.id!==el.dataset.id);},'Workout deleted.'));break;
     case 'delete-transaction':confirmModal('Delete transaction?','This transaction will be removed permanently unless you restore a previous backup.','Delete transaction',()=>mutate(s=>{s.transactions=s.transactions.filter(x=>x.id!==el.dataset.id);},'Transaction deleted.'));break;
     case 'start-real':confirmModal('Start your real dashboard?','All sample records, including any records added in demo mode, will be removed. Your style and targets stay the same.','Start tracking',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'Ready to track.'));break;
-    case 'reset':confirmModal('Clear all records?','This permanently removes every daily log, workout and transaction in this browser. Export a backup first if you want to retain them.','Clear records',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'All records cleared.'));break;
+    case 'reset':confirmModal('Clear all records?','This permanently removes every daily log, workout and transaction in your cloud account across all devices. Export a backup first if you want to retain them.','Clear records',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'All records cleared.'));break;
     case 'load-demo':confirmModal('Replace with sample records?','Your current records will be replaced by illustrative demo data. Export a backup first if needed.','Load sample data',()=>replace({...C.demoState(selected),profile:{...state.profile},goals:{...state.goals}},'Sample records loaded.'));break;
     case 'export-json':exportJSON();break;
+    case 'export-draft':if(pendingDraft)download('life-analytics-unsaved-draft-'+today()+'.json',JSON.stringify(pendingDraft,null,2),'application/json');break;
+    case 'export-legacy':if(legacy)download('life-analytics-legacy-'+today()+'.json',JSON.stringify(legacy,null,2),'application/json');break;
+    case 'import-legacy':if(legacy)confirmModal('Import previous browser data?','This uploads the old browser data to the currently signed-in account and replaces the existing cloud dashboard.','Import to cloud',()=>replace(legacy,'Previous data imported.'));break;
+    case 'remove-legacy':if(legacy)confirmModal('Remove previous browser copy?','This removes only the old local browser copy. It does not delete the cloud records.','Remove old copy',()=>{try{localStorage.removeItem(C.KEY);legacy=null;render();notify('Old browser copy removed.');}catch{notify('Could not remove browser copy.',true);return false;}});break;
     case 'export-daily':download('life-analytics-daily.csv',C.dailyCSV(state),'text/csv;charset=utf-8');break;
     case 'export-finance':download('life-analytics-finance.csv',C.financeCSV(state),'text/csv;charset=utf-8');break;
     case 'export-workout':download('life-analytics-workouts.csv',C.workoutCSV(state),'text/csv;charset=utf-8');break;
@@ -243,24 +326,24 @@ function action(e){
 app.addEventListener('click',action);dialog.addEventListener('click',action);
 app.addEventListener('change',async e=>{
   const el=e.target;
-  if(el.id==='theme-select')mutate(s=>{s.profile.theme=el.value;},'Style updated.');
+  if(!state||!account||syncBusy)return;
+  if(el.id==='theme-select')await mutate(s=>{s.profile.theme=el.value;},'Style updated.');
   if(el.id==='selected-date')setDate(el.value);
   if(el.id==='import-file'&&el.files?.[0]){
     try{
-      const file=el.files[0];if(file.size>25*1024*1024)throw Error('Backup is too large (maximum 25 MB).');
+      const file=el.files[0];if(file.size>3*1024*1024)throw Error('Backup is too large (maximum 3 MB).');
       const imported=C.validateState(JSON.parse(await file.text()));
       el.value='';
-      confirmModal('Restore backup?','This replaces all current local records and preferences with the selected backup.','Restore backup',()=>replace(imported,'Backup restored.'));
+      confirmModal('Restore backup?','This replaces all current cloud records and preferences with the selected backup.','Restore backup',()=>replace(imported,'Backup restored.'));
     }catch(err){el.value='';notify('Import failed: '+err.message,true);}
   }
 });
-app.addEventListener('submit',e=>{
-  if(e.target.id!=='profile-form')return;e.preventDefault();
+app.addEventListener('submit',async e=>{
+  if(e.target.id!=='profile-form'||!state||syncBusy)return;e.preventDefault();
   const form=new FormData(e.target),name=String(form.get('name')??'').trim();
   if(!name){notify('Enter a display name.',true);return;}
-  mutate(s=>{s.profile={name,currency:String(form.get('currency')),theme:String(form.get('theme'))};},'Preferences saved.');
+  await mutate(s=>{s.profile={name,currency:String(form.get('currency')),theme:String(form.get('theme'))};},'Preferences saved.');
 });
-window.addEventListener('storage',e=>{
- if(e.key===C.KEY){try{state=e.newValue?C.validateState(JSON.parse(e.newValue)):C.blankState();storageWarning='';storageLocked=false;render();notify('Records updated in another tab.');}catch{storageWarning='Another tab contains invalid data. Export your current backup before closing.';render();}}
-});
-render();
+// Refresh the account on demand; edits use optimistic concurrency, so a stale
+// device can never silently overwrite a newer cloud revision.
+loadCloud({initial:true});
