@@ -121,3 +121,15 @@ test('server errors do not leak secrets or token details',async()=>{
  const response=await h.dashboardGet(req('/api/dashboard',{cookies:cfg.sessionCookie+'='+'u'.repeat(43)}));
  assert.equal(response.status,503);assert(!(await response.text()).includes('private'));
 });
+
+test('existing PostgreSQL dashboard with legacy categories loads and saves with unchanged monetary records',async t=>{
+ const f=await fixture(t),cookie=await f.signIn(),before=await (await f.get(cookie)).json();
+ before.state.transactions=[{id:'rent',date:'2027-01-01',type:'expense',category:'Rent',amount:1000,note:'Rent'},{id:'lamp',date:'2027-01-01',type:'expense',category:'Home & household',amount:50,note:'Lamp'}];
+ await f.db.query('UPDATE la_dashboards SET state=$1::jsonb WHERE google_sub=$2',[JSON.stringify(before.state),one.sub]);
+ const loaded=await (await f.get(cookie)).json();
+ assert.deepEqual(loaded.state.transactions.map(x=>x.category),['Rent + Utilities','Household']);
+ assert.deepEqual(loaded.state.transactions.map(x=>x.amount),[1000,50]);
+ assert.equal((await f.put(cookie,{revision:loaded.revision,state:loaded.state})).status,200);
+ const stored=(await f.db.query('SELECT state FROM la_dashboards WHERE google_sub=$1',[one.sub])).rows[0].state;
+ assert.deepEqual(stored.transactions,loaded.state.transactions);
+});

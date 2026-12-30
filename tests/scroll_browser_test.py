@@ -94,7 +94,7 @@ try:
         page.unroute('**/api/bank',reject_edit)
         editor.get_by_role('button',name='Cancel',exact=True).click()
         same(r,before)
-        expect(r).to_contain_text('Luxury')
+        expect(r).to_contain_text('Shopping')
         # Mobile table has no independent vertical scrollbar: preserve the row on the page.
         page.set_viewport_size({'width':390,'height':844})
         r=row(64);before=prepare(r,'Split')
@@ -102,7 +102,7 @@ try:
         editor.get_by_label('Allocation 1 amount').fill('6')
         editor.get_by_label('Allocation 2 amount').fill('4')
         editor.locator('button[type="submit"]').click()
-        expect(r).to_contain_text('Home & household')
+        expect(r).to_contain_text('Household')
         same(r,before,'Edit split')
         # When a row leaves the active Review filter, keep its nearest surviving neighbor.
         page.set_viewport_size({'width':1440,'height':1000})

@@ -1,4 +1,4 @@
-import {CATEGORIES,INCOME_CATEGORIES,validDate,round,validParts} from '../src/core.js';
+import {CATEGORIES,INCOME_CATEGORIES,validDate,round,validParts,expenseCategory,cleanParts} from '../src/core.js';
 const safe=(v,n=150)=>typeof v==='string'?v.slice(0,n):'';
 export const merchantKey=t=>(t.merchant||t.name||'').toLowerCase().trim().replace(/\s+/g,' ').slice(0,150);
 export const direction=t=>t.amount>0?'out':'in';
@@ -9,7 +9,7 @@ export function normalizeTransaction(t){
 }
 export function validClassification(c){
   if(!c||!['expense','income','exclude'].includes(c.type))return false;
-  return c.type==='exclude'||(c.type==='expense'?CATEGORIES:INCOME_CATEGORIES).includes(c.category);
+  return c.type==='exclude'||(c.type==='expense'?CATEGORIES.includes(expenseCategory(c.category)):INCOME_CATEGORIES.includes(c.category));
 }
 export function autoCategory(t){
   const p=t.primary,d=t.detailed,m=merchantKey(t);
@@ -19,17 +19,20 @@ export function autoCategory(t){
   if(p==='INCOME')return result(out?'exclude':'income',out?'Review':d==='INCOME_WAGES'?'Salary':'Other income',out||d!=='INCOME_WAGES');
   // Negative amounts in spending categories are refunds, reducing expenses, not new income.
   const expense=(category,review=false)=>result('expense',category,review);
-  if(d==='RENT_AND_UTILITIES_RENT'||/\brent payment\b/.test(m))return expense('Rent');
-  if(/ELECTRIC|GAS_AND_ELECTRIC/.test(d)||/electric cooperative|electric utility/.test(m))return expense('Electricity');
-  if(/INTERNET_AND_CABLE/.test(d))return expense('Wi-Fi');
-  if(/TELEPHONE/.test(d)||/verizon|t-mobile|at&t wireless/.test(m))return expense('Mobile bill');
+  if(p==='RENT_AND_UTILITIES'||d.startsWith('RENT_AND_UTILITIES_')||/\brent payment\b|electric cooperative|electric utility|verizon|t-mobile|at&t wireless/.test(m))return expense('Rent + Utilities');
   if(/AUTO|CAR_|GAS_STATIONS|TRANSPORTATION_GAS$|PARKING|TOLLS/.test(d)||/toyota financial/.test(m))return expense('Car');
   if(/GROCERIES/.test(d)||/costco|kroger|aldi/.test(m))return expense('Groceries',!/GROCERIES/.test(d));
   if(p==='FOOD_AND_DRINK')return expense('Dining');
-  if(p==='MEDICAL'||p==='PERSONAL_CARE')return expense('Health',p==='PERSONAL_CARE');
+  if(p==='MEDICAL')return expense('Health');
+  // The Transactions product does not prove recurrence. Flag subscription-like names for review;
+  // manual overrides and remembered merchant rules still take priority.
+  const details=(m+' '+String(t.name||'').toLowerCase());
+  if(/\b(?:subscriptions?|netflix|spotify|hulu|disney\s*(?:\+|plus)|youtube\s+(?:premium|tv)|apple\s+music|icloud|chatgpt|microsoft\s+365)\b|\bdisney\s*\+/.test(details))return expense('Subscriptions',true);
+  if(p==='PERSONAL_CARE')return expense('Self care',true);
   if(p==='TRAVEL')return expense('Travel');
-  if(/FURNITURE|HOME_IMPROVEMENT|HOUSEHOLD|HOME_GOODS/.test(d))return expense('Home & household');
-  if(p==='ENTERTAINMENT'||p==='GENERAL_MERCHANDISE')return expense('Luxury',true);
+  if(p==='HOME_IMPROVEMENT'||/FURNITURE|HOME_IMPROVEMENT|HOUSEHOLD|HOME_GOODS/.test(d))return expense('Household');
+  if(p==='GENERAL_MERCHANDISE')return expense('Shopping',true);
+  if(p==='ENTERTAINMENT')return expense('Luxury',true);
   if(!out)return result('exclude','Review incoming payment',true);
   return expense('Other',true);
 }
@@ -37,10 +40,11 @@ export function validSplit(c,t){
   return c?.type==='expense'&&validParts(c.parts,t.amount);
 }
 export function classify(t,override,rule){
-  if(validSplit(override,t)&&!t.pending)return {...t,type:'expense',category:'Split',classification:override,parts:override.parts,review:false,source:'manual'};
+  if(validSplit(override,t)&&!t.pending)return {...t,type:'expense',category:'Split',classification:{...override,category:expenseCategory(override.category),parts:cleanParts(override.parts)},parts:cleanParts(override.parts),review:false,source:'manual'};
   const brokenSplit=Boolean(override?.parts);
   if(brokenSplit)override=null;
-  const c=validClassification(override)?override:validClassification(rule)?rule:autoCategory(t);
+  const chosen=validClassification(override)?override:validClassification(rule)?rule:autoCategory(t);
+  const c=chosen.type==='expense'?{...chosen,category:expenseCategory(chosen.category)}:chosen;
   // Never count pending or zero-value transactions. Permission to exclude can be overridden explicitly.
   const review=override||rule?false:Boolean(brokenSplit||c.review||['LOW','UNKNOWN','MEDIUM',''].includes(t.confidence));
   const effective=t.pending||!t.amount?'exclude':c.type;

@@ -1,20 +1,43 @@
-# Life Analytics 2027 — v3.1.1 · Plaid bank integration, payment splits & scroll fix
+# Life Analytics 2027 — v3.1.4 · Rent + Utilities and Household
 
 This is an additive upgrade of the Google-authenticated v2 dashboard. All six themes and manual health, finance and workout records remain supported. Read README-v2.md for initial Google / Neon setup if needed. No real credentials or financial data are included in this package.
 
+## Upgrade from v3.1.3
+
+- **Rent + Utilities** combines rent, electricity, gas, water, Wi-Fi/internet and mobile bills. **Household** covers furniture, lamps, home supplies and home improvements, separately from rent, groceries and general Shopping.
+- Past Rent, Electricity, Wi-Fi and Mobile bill category labels are grouped automatically, including existing manual records, stored bank classifications, merchant rules and payment splits. Home & household becomes Household. Amounts, dates, merchant notes and split allocations are preserved. Original category labels are merged when manual records are next saved; export a backup before deployment if you need the old labels.
+- On Finances, select **Add manual expense** or **Add manual income** in the page header. Enter the date, amount, category and optional merchant/note, then select Save transaction. Expense records can also be split; manually entered records can be edited or deleted in the ledger. Manual and bank records both affect totals, so avoid entering the same bank payment twice.
+- Push the updated application files to your existing GitHub production branch and let Vercel redeploy. No database migration, credentials or bank reconnection required. Older app versions do not understand the new category labels.
+
+## Upgrade from v3.1.2
+
+Shopping is a separate expense category for everyday retail purchases, such as clothes, footwear, electronics and online shopping. It is available in manual entries, imported bank transaction categorization, payment splits, expense summaries, reports and CSV exports. Automatically classified general merchandise now suggests Shopping rather than Luxury, with a review flag. Specific categories such as Groceries, Household and Subscriptions still take priority; manually assigned categories and remembered merchant rules remain intact.
+
+Replace the application files with v3.1.4 (review changes first if your project is customized). Push to the production branch and let Vercel redeploy. No database migration, new variables or bank reconnections are required. Do not downgrade after saving new categories.
+
+## Upgrade from v3.1.1
+
+Replace the application files with v3.1.4 and push to your production Git branch to rebuild on Vercel. For a customized project review the cumulative changes before applying. Do not change database credentials, environment variables or bank connections. No database migration is needed. Do not roll back to an older version after saving the new categories, because earlier validators do not recognize them.
+
+New expense categories:
+- **Self care**: grooming, haircuts, skincare, beauty and other personal care. Plaid transactions tagged Personal Care are now suggested here, flagged for review. Medical expenses remain under Health.
+- **Subscriptions**: recurring streaming, software and similar service charges. Explicit subscription descriptions and recognizable services (such as Netflix, Spotify, iCloud and ChatGPT) are suggested as Subscriptions and flagged for review. This is a merchant/description heuristic, not an automated recurring-payment product. Ambiguous transactions can be categorized manually and remembered for the merchant.
+
+Both categories are supported in manual expense entry, bank categorization, payment splits, summaries, reports and CSV exports. Existing manual categories, splits and remembered rules stay as assigned. Previously auto-classified bank transactions may move to these categories on the next dashboard refresh; the overall amount spent does not change.
+
 ## Upgrade from v3.1 (scroll fix)
 
-If you already installed v3.1, replace the project files with v3.1.1 and push to your production Git branch. To apply only the functional fix to a customized v3.1 checkout, review and replace `src/app.js`; the build regenerates the bundled assets. No new Vercel variables, database migrations, authentication configuration or Plaid reconnection are needed. Existing records and overrides remain unchanged by deployment.
+If you already installed v3.1, replace the project files with v3.1.4 and push to your production Git branch. To apply only the functional fix to a customized v3.1 checkout, review and replace `src/app.js`; the build regenerates the bundled assets. No new Vercel variables, database migrations, authentication configuration or Plaid reconnection are needed. Existing records and overrides remain unchanged by deployment.
 
 When saving a category, exclusion or split, the imported transaction list retains its filter, current page, document scroll and local table scroll. The edited row is kept at the same viewport position where possible. If its new classification removes it from the current filter, the nearest remaining row is used; the page is clamped if it no longer exists. Cancelling or returning from a failed save also preserves your place. Intentional navigation between dashboard screens still scrolls to the top.
 
 ## Upgrade from v3.0
 
-Back up your records and replace the project files with v3.1.1 (see step 6 below). No database migration or new environment variables are required if v3.0 was already set up. Do not downgrade after saving new split allocations. Fix a login origin error by setting the Production `APP_URL` to the stable site origin, updating Google's exact authorized redirect URI to that origin plus `/api/auth/callback`, and redeploying. For this project the origin is `https://life-analytics-three.vercel.app`. The Plaid OAuth redirect URI is the same origin plus `/`.
+Back up your records and replace the project files with v3.1.4 (see step 6 below). No database migration or new environment variables are required if v3.0 was already set up. Do not downgrade after saving new split allocations. Fix a login origin error by setting the Production `APP_URL` to the stable site origin, updating Google's exact authorized redirect URI to that origin plus `/api/auth/callback`, and redeploying. For this project the origin is `https://life-analytics-three.vercel.app`. The Plaid OAuth redirect URI is the same origin plus `/`.
 
 ## Splitting a payment
 
-From Finances, choose **Split** next to a posted debit or manual expense. For a new manual expense, choose **Split payment** as the category. For a $50 Walmart purchase, enter Groceries $40 and Home & household $10 with the optional note Lamp. Add or remove allocations (2–12), or use **Fill remaining**. The remaining balance must equal zero before saving. Edit the split later or select a single category to clear it. The total is counted only once, and the category breakdown and finance CSV use the allocated amounts. The CSV repeats the original Payment ID for its allocation rows. 
+From Finances, choose **Split** next to a posted debit or manual expense. For a new manual expense, choose **Split payment** as the category. For a $50 Walmart purchase, enter Groceries $40 and Household $10 with the optional note Lamp. Add or remove allocations (2–12), or use **Fill remaining**. The remaining balance must equal zero before saving. Edit the split later or select a single category to clear it. The total is counted only once, and the category breakdown and finance CSV use the allocated amounts. The CSV repeats the original Payment ID for its allocation rows. 
 
 ## Upgrade an existing v2 deployment
 
@@ -41,7 +64,7 @@ Generate the encryption key locally using `node -e "console.log(require('node:cr
 ## Finance and classification
 
 - The bank connection card shows institution and masked account information, last synchronization check and errors. Review imported transactions (All / Review / Excluded / Pending) with pagination and CSV export.
-- Salary is detected using the Plaid income/wages category. Existing categories include Rent, Electricity, Wi-Fi, Mobile bill, Car, Groceries, Home & household, Luxury, Health, Dining, Travel, Other, Salary, Bonus, Freelance, Other income. Plaid categories and merchant hints are mapped to them. Corrections can be remembered for the same merchant and debit/credit direction; the stored rule applies to matching transactions unless they have an individual override. 
+- Salary is detected using the Plaid income/wages category. Existing categories include Rent + Utilities, Car, Groceries, Household, Shopping, Luxury, Health, Self care, Subscriptions, Dining, Travel, Other, Salary, Bonus, Freelance, Other income. Plaid categories and merchant hints are mapped to them. Corrections can be remembered for the same merchant and debit/credit direction; the stored rule applies to matching transactions unless they have an individual override. 
 - Pending transactions and identified transfers/credit-card repayments are excluded. A posted transaction replaces its matched pending record; changes/removals are processed incrementally. Unknown or low-confidence categories may require review; review excluded transfers in case an actual expense was flagged. Refunds recognized as expense types reduce expenses. Split expenses support 2–12 allocations and must add up to the original posted debit or manual expense. 
 - Bank data contributes to dashboard, finance, calendar, goals, reports and combined finance CSV in Production (not Demo or Sandbox), only for transactions matching the profile currency. No FX conversion. Sandbox records are viewable only in the import panel and do not inflate actual totals.
 - Matching manual date/amount/category entries (or same date/amount where a split is involved) are flagged as possible duplicates, not automatically deleted. Review them and remove the redundant manual entry or exclude the imported record. No automatic fuzzy matching or guarantee that all transfers are recognized.

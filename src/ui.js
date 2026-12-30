@@ -40,7 +40,7 @@ const paths={
 };
 export function icon(name,size=20){return '<svg class="icon" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]??paths.info)+'</svg>';}
 export const metricColor = {steps:'#36bd72',weight:'#a276ef',sleep:'#7963df',water:'#329fe9',workout:'#f2a251',expense:'#f16b80',salary:'#32b89e'};
-export const pieColors=['#7869e9','#45c496','#4aa4ef','#f0aa4c','#e977a2','#8092a7','#ae83e4','#44b6c6','#ed7f61','#95a84e','#6894d4'];
+export const pieColors=['#7869e9','#45c496','#4aa4ef','#f0aa4c','#e977a2','#8092a7','#ae83e4','#44b6c6','#ed7f61','#95a84e','#6894d4','#bd9544','#cd597c','#58a76b','#a07dca'];
 export function progress(value,color='var(--accent)'){return '<div class="progress" role="progressbar" aria-valuenow="'+Math.round(clamp(value??0))+'" aria-valuemin="0" aria-valuemax="100"><span style="width:'+clamp(value??0)+'%;--fill:'+color+'"></span></div>';}
 export function ring(value, label='', color='var(--accent)', top=null){
   return '<div class="ring" style="--p:'+clamp(value??0)+'%;--ring:'+color+'"><div class="ring-inner"><strong>'+esc(top??(value==null?'—':Math.round(value)+'%'))+'</strong>'+(label?'<small>'+esc(label)+'</small>':'')+'</div></div>';
