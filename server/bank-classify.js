@@ -1,4 +1,4 @@
-import {CATEGORIES,INCOME_CATEGORIES,validDate,round} from '../src/core.js';
+import {CATEGORIES,INCOME_CATEGORIES,validDate,round,validParts} from '../src/core.js';
 const safe=(v,n=150)=>typeof v==='string'?v.slice(0,n):'';
 export const merchantKey=t=>(t.merchant||t.name||'').toLowerCase().trim().replace(/\s+/g,' ').slice(0,150);
 export const direction=t=>t.amount>0?'out':'in';
@@ -28,12 +28,13 @@ export function autoCategory(t){
   if(p==='FOOD_AND_DRINK')return expense('Dining');
   if(p==='MEDICAL'||p==='PERSONAL_CARE')return expense('Health',p==='PERSONAL_CARE');
   if(p==='TRAVEL')return expense('Travel');
+  if(/FURNITURE|HOME_IMPROVEMENT|HOUSEHOLD|HOME_GOODS/.test(d))return expense('Home & household');
   if(p==='ENTERTAINMENT'||p==='GENERAL_MERCHANDISE')return expense('Luxury',true);
   if(!out)return result('exclude','Review incoming payment',true);
   return expense('Other',true);
 }
 export function validSplit(c,t){
-  return c?.type==='expense'&&Array.isArray(c.parts)&&c.parts.length===2&&t.amount>0&&c.parts.every(p=>CATEGORIES.includes(p.category)&&typeof p.amount==='number'&&Number.isFinite(p.amount)&&p.amount>0&&round(p.amount)===p.amount)&&round(c.parts[0].amount+c.parts[1].amount)===round(t.amount);
+  return c?.type==='expense'&&validParts(c.parts,t.amount);
 }
 export function classify(t,override,rule){
   if(validSplit(override,t)&&!t.pending)return {...t,type:'expense',category:'Split',classification:override,parts:override.parts,review:false,source:'manual'};

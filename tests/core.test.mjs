@@ -52,3 +52,24 @@ test('HTML escaping and chart handling blank records',()=>{assert.equal(esc('<im
 test('charts show real values and missing dates without invented data',()=>{const chart=trendChart(C.metricValues(example(),'steps','2027-01-01','2027-01-03'),'steps');assert(chart.includes('2 logged days'));assert.equal((chart.match(/<circle/g)||[]).length,2);assert(!chart.includes('NaN'));});
 
 test('refunds do not distort chart percentages or negative CSV numeric fields',()=>{assert(donut([], -25, 'USD').includes('Net refunds'));assert(donut([{category:'Groceries',amount:100}], 75,'USD').includes('100%'));assert.equal(C.csvEscape(-25), '"-25"');});
+
+test('Walmart split preserves original payment, correctly allocates totals and CSV',()=>{
+ const s=C.blankState();s.transactions=[{id:'walmart',date:'2027-01-02',type:'expense',category:'Other',amount:50,note:'Walmart',parts:[{category:'Groceries',amount:40},{category:'Home & household',amount:10,note:'Lamp'}]}];
+ const clean=C.validateState(s);
+ assert.deepEqual(clean,s);
+ const f=C.finance(clean,'2027-01-01','2027-01-31');
+ assert.equal(f.expenses.length,1);assert.equal(f.spent,50);assert.equal(f.savings,-50);
+ assert.deepEqual(f.categories,[{category:'Groceries',amount:40},{category:'Home & household',amount:10}]);
+ const csv=C.financeCSV(clean).split('\r\n');
+ assert.equal(csv.length,3);assert(csv[1].includes('"40"'));assert(csv[2].includes('"10"'));assert(csv[2].includes('Walmart · Lamp'));assert(csv.slice(1).every(x=>x.includes('"walmart"')));
+ const allocations=C.allocationRows(clean.transactions);assert.equal(C.total(allocations),50);assert.deepEqual(allocations.map(x=>x.splitIndex),[1,2]);
+});
+test('split amounts are cent exact with two through twelve positive allocations',()=>{
+ const part=amount=>({category:'Groceries',amount});
+ assert(C.validParts([part(.1),part(.2)],.3));
+ assert(C.validParts([part(1),part(2),part(3)],6));
+ assert(C.validParts(Array.from({length:12},()=>part(1)),12));
+ for(const parts of [[part(50)],[part(0),part(50)],[part(-1),part(51)],[part(40),part(9.99)],[part(40.001),part(9.999)],[part(40),{category:'unknown',amount:10}],[part(40),{...part(10),note:'a'.repeat(121)}],Array.from({length:13},()=>part(1))])assert(!C.validParts(parts,50));
+ assert(!C.validParts([part(1),part(2)],-3));
+ const s=C.blankState();s.transactions=[{id:'bad',date:'2027-01-02',type:'income',category:'Salary',amount:3,note:'',parts:[part(1),part(2)]}];assert.throws(()=>C.validateState(s),/Split allocations/);
+});

@@ -1,6 +1,14 @@
-# Life Analytics 2027 — v3.0 · Plaid bank integration
+# Life Analytics 2027 — v3.1 · Plaid bank integration & payment splits
 
 This is an additive upgrade of the Google-authenticated v2 dashboard. All six themes and manual health, finance and workout records remain supported. Read README-v2.md for initial Google / Neon setup if needed. No real credentials or financial data are included in this package.
+
+## Upgrade from v3.0
+
+Back up your records and replace the project files with v3.1 (see step 6 below). No database migration or new environment variables are required if v3.0 was already set up. Do not downgrade after saving new split allocations. Fix a login origin error by setting the Production `APP_URL` to the stable site origin, updating Google's exact authorized redirect URI to that origin plus `/api/auth/callback`, and redeploying. For this project the origin is `https://life-analytics-three.vercel.app`. The Plaid OAuth redirect URI is the same origin plus `/`.
+
+## Splitting a payment
+
+From Finances, choose **Split** next to a posted debit or manual expense. For a new manual expense, choose **Split payment** as the category. For a $50 Walmart purchase, enter Groceries $40 and Home & household $10 with the optional note Lamp. Add or remove allocations (2–12), or use **Fill remaining**. The remaining balance must equal zero before saving. Edit the split later or select a single category to clear it. The total is counted only once, and the category breakdown and finance CSV use the allocated amounts. The CSV repeats the original Payment ID for its allocation rows. 
 
 ## Upgrade an existing v2 deployment
 
@@ -27,10 +35,10 @@ Generate the encryption key locally using `node -e "console.log(require('node:cr
 ## Finance and classification
 
 - The bank connection card shows institution and masked account information, last synchronization check and errors. Review imported transactions (All / Review / Excluded / Pending) with pagination and CSV export.
-- Salary is detected using the Plaid income/wages category. Existing categories include Rent, Electricity, Wi-Fi, Mobile bill, Car, Groceries, Luxury, Health, Dining, Travel, Other, Salary, Bonus, Freelance, Other income. Plaid categories and merchant hints are mapped to them. Corrections can be remembered for the same merchant and debit/credit direction; the stored rule applies to matching transactions unless they have an individual override. 
-- Pending transactions and identified transfers/credit-card repayments are excluded. A posted transaction replaces its matched pending record; changes/removals are processed incrementally. Unknown or low-confidence categories may require review; review excluded transfers in case an actual expense was flagged. Refunds recognized as expense types reduce expenses. Two-part split expenses must add up to the posted debit. 
+- Salary is detected using the Plaid income/wages category. Existing categories include Rent, Electricity, Wi-Fi, Mobile bill, Car, Groceries, Home & household, Luxury, Health, Dining, Travel, Other, Salary, Bonus, Freelance, Other income. Plaid categories and merchant hints are mapped to them. Corrections can be remembered for the same merchant and debit/credit direction; the stored rule applies to matching transactions unless they have an individual override. 
+- Pending transactions and identified transfers/credit-card repayments are excluded. A posted transaction replaces its matched pending record; changes/removals are processed incrementally. Unknown or low-confidence categories may require review; review excluded transfers in case an actual expense was flagged. Refunds recognized as expense types reduce expenses. Split expenses support 2–12 allocations and must add up to the original posted debit or manual expense. 
 - Bank data contributes to dashboard, finance, calendar, goals, reports and combined finance CSV in Production (not Demo or Sandbox), only for transactions matching the profile currency. No FX conversion. Sandbox records are viewable only in the import panel and do not inflate actual totals.
-- Matching manual date/amount/category entries are flagged as possible duplicates, not automatically deleted. Review them and remove the redundant manual entry or exclude the imported record. No automatic fuzzy matching or guarantee that all transfers are recognized.
+- Matching manual date/amount/category entries (or same date/amount where a split is involved) are flagged as possible duplicates, not automatically deleted. Review them and remove the redundant manual entry or exclude the imported record. No automatic fuzzy matching or guarantee that all transfers are recognized.
 - Disconnect revokes the Plaid Item and removes imported history for that connection from the app. Export the separate imported bank CSV beforehand if desired. Merchant rules remain for future connections. One connection per institution per user to limit duplicate bank imports (multiple accounts can be selected within a connection); up to 10 connections. 
 - Existing v2 JSON backups are still valid and restore only manual dashboard state. Imported records and their rules are stored separately and not restored through JSON. Finance CSV exports combined included transactions; imported CSV includes bank history and exclusions. Clear manual records / load sample data does not erase bank connections. 
 - Built for personal use, not a financial ledger or multi-tenant financial product. Each bank connection uses a versioned JSONB transaction snapshot with the cursor committed atomically. Limit 12,000 transactions per connection, 3.5 MB bank API response; no silent truncation. A future larger deployment should use a normalized transaction ledger and paginated reporting. Daily jobs may time out with many accounts or very large initial syncs; individual Sync controls remain available. No webhook-based real-time sync.

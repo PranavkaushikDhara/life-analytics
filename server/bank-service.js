@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {BankError,encryptToken,decryptToken,hash} from './plaid.js';
+import {cleanParts} from '../src/core.js';
 import {normalizeAccount,normalizeTransaction,merchantKey,direction,classify,validClassification,validSplit} from './bank-classify.js';
 const fail=(code,message,status=400)=>{throw new BankError(code,message,status)};
 const short=(v,max=200)=>typeof v==='string'&&v.length>0&&v.length<=max;
@@ -139,7 +140,7 @@ export function createBankService({config,origin,repo,plaid,allowedEmails}){
       if(!validClassification(c))fail('INVALID_CATEGORY','Choose a valid category.');
       // An amount received may be a refund or income; a debit cannot be income.
       if(c.type==='income'&&t.amount>0)fail('INVALID_CATEGORY','A debit cannot be income. Use expense or exclude.');
-      overrides[t.id]=c.parts?{type:'expense',category:c.category,parts:c.parts.map(p=>({category:p.category,amount:p.amount}))}:{type:c.type,category:c.type==='exclude'?'':c.category};
+      overrides[t.id]=c.parts?{type:'expense',category:c.category,parts:cleanParts(c.parts)}:{type:c.type,category:c.type==='exclude'?'':c.category};
     }
     if(!await repo.override(item,overrides))fail('SYNC_CONFLICT','Bank data changed; reload and retry.',409);
     if(body.remember===true&&body.reset!==true&&!overrides[t.id]?.parts&&merchantKey(t))await repo.rule(sub,env,merchantKey(t),direction(t),overrides[t.id]);

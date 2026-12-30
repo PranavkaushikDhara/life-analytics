@@ -1,7 +1,8 @@
 export const VERSION = 1;
 export const KEY = 'life-analytics-2027-v1';
 export const THEMES = ['minimal','midnight','bento','glass','analyst','calendar'];
-export const CATEGORIES = ['Rent','Electricity','Wi-Fi','Mobile bill','Car','Groceries','Luxury','Health','Dining','Travel','Other'];
+export const MAX_SPLIT_PARTS = 12;
+export const CATEGORIES = ['Rent','Electricity','Wi-Fi','Mobile bill','Car','Groceries','Home & household','Luxury','Health','Dining','Travel','Other'];
 export const INCOME_CATEGORIES = ['Salary','Bonus','Freelance','Other income'];
 export const WORKOUTS = ['Chest','Back','Legs','Shoulders','Arms','Full body','Cardio','Walking','Yoga','Other'];
 export const DEFAULT_GOALS = {steps:10000,weight:72,sleep:7.5,water:3,workouts:4,budget:2800,savings:48000};
@@ -63,6 +64,15 @@ export function demoState(today=dateKey()){
 function ensure(condition,message){if(!condition)throw new Error(message);}
 function bounded(n,min,max){return isNumber(n)&&n>=min&&n<=max;}
 function str(v,max){return typeof v==='string'&&v.length<=max;}
+// Work in integer cents so 0.10 + 0.20 is exactly 0.30.
+export function cents(n){return Math.round(n*100);}
+export function validParts(parts,amount){
+  return isNumber(amount)&&amount>0&&amount<=1e9&&round(amount)===amount&&Array.isArray(parts)&&parts.length>=2&&parts.length<=MAX_SPLIT_PARTS&&parts.every(p=>p&&CATEGORIES.includes(p.category)&&bounded(p.amount,.01,1e9)&&round(p.amount)===p.amount&&str(p.note??'',120))&&parts.reduce((sum,p)=>sum+cents(p.amount),0)===cents(amount);
+}
+export function cleanParts(parts){return parts.map(p=>({category:p.category,amount:round(p.amount),...(p.note?{note:p.note.trim()}: {})}));}
+export function allocationRows(items){
+  return items.flatMap(t=>t.type==='expense'&&validParts(t.parts,t.amount)?t.parts.map((p,i)=>({...t,parts:undefined,category:p.category,amount:p.amount,splitGroup:t.id,splitIndex:i+1,allocationNote:p.note||'',note:[t.note,p.note].filter(Boolean).join(' · ')})):[t]);
+}
 export function validateState(v){
   ensure(v&&typeof v==='object'&&!Array.isArray(v)&&v.version===VERSION,'Unsupported backup version.');
   const s=blankState();
@@ -86,7 +96,8 @@ export function validateState(v){
   const ids=new Set();
   for(const t of v.transactions){
     ensure(t&&str(t.id,100)&&t.id&&!ids.has(t.id)&&validDate(t.date)&&['expense','income'].includes(t.type)&& (t.type==='expense'?CATEGORIES:INCOME_CATEGORIES).includes(t.category)&&bounded(t.amount,.01,1000000000)&&str(t.note??'',500),'Invalid or duplicate transaction.');
-    ids.add(t.id);s.transactions.push({id:t.id,date:t.date,type:t.type,category:t.category,amount:round(t.amount),note:t.note??''});
+    ensure(t.parts==null||(t.type==='expense'&&validParts(t.parts,t.amount)),'Split allocations must be positive and total the original payment exactly (2–12 lines).');
+    ids.add(t.id);s.transactions.push({id:t.id,date:t.date,type:t.type,category:t.category,amount:round(t.amount),note:t.note??'',...(t.parts?{parts:cleanParts(t.parts)}:{})});
   }
   ensure(Array.isArray(v.workouts)&&v.workouts.length<=100000,'Invalid workouts.');
   const wids=new Set();
@@ -101,9 +112,10 @@ export function inPeriod(items,start,end){return items.filter(x=>x.date>=start&&
 export function total(items){return round(items.reduce((a,x)=>a+x.amount,0));}
 export function finance(s,start,end){
   const items=inPeriod(s.transactions,start,end), expenses=items.filter(t=>t.type==='expense'), income=items.filter(t=>t.type==='income');
+  const allocations=allocationRows(expenses);
   const spent=total(expenses), received=total(income), salary=total(income.filter(x=>x.category==='Salary'));
   return {expenses, income, spent, received, salary, savings:round(received-spent), savingsRate:received?Math.round((received-spent)/received*100):null,
-    categories:CATEGORIES.map(category=>({category,amount:total(expenses.filter(t=>t.category===category))})).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount)};
+    categories:CATEGORIES.map(category=>({category,amount:total(allocations.filter(t=>t.category===category))})).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount)};
 }
 export function metricValues(s,k,start,end){return dateRange(start,end).map(date=>({date,value:getDay(s,date)[k]??null}));}
 export function average(values){const valid=values.filter(isNumber);return valid.length?round(valid.reduce((a,b)=>a+b,0)/valid.length,2):null;}
@@ -136,5 +148,5 @@ export function goalRows(s,d){
 }
 export function csvEscape(v){let s=String(v??'');if(typeof v!=='number'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
 export function dailyCSV(s){const rows=[['Date','Steps','Weight (kg)','Sleep (hours)','Water (L)','Notes']];for(const d of Object.keys(s.days).sort()){const x=s.days[d];rows.push([d,x.steps,x.weight,x.sleep,x.water,x.notes]);}return rows.map(r=>r.map(csvEscape).join(',')).join('\r\n');}
-export function financeCSV(s){return [['Date','Type','Category','Amount','Currency','Note'],...s.transactions.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.type,t.category,t.amount,s.profile.currency,t.note])].map(r=>r.map(csvEscape).join(',')).join('\r\n');}
+export function financeCSV(s){return [['Date','Type','Category','Amount','Currency','Note','Payment ID','Split line'],...allocationRows(s.transactions).sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.type,t.category,t.amount,s.profile.currency,t.note,t.splitGroup??t.id,t.splitIndex??''])].map(r=>r.map(csvEscape).join(',')).join('\r\n');}
 export function workoutCSV(s){return [['Date','Workout','Duration (min)','Calories','Notes'],...s.workouts.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(w=>[w.date,w.type,w.minutes,w.calories,w.notes])].map(r=>r.map(csvEscape).join(',')).join('\r\n');}

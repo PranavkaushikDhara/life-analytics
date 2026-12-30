@@ -95,3 +95,26 @@ dialog{background:var(--surface);color:var(--text);width:min(460px,calc(100vw - 
   .bank-record-table td:nth-child(5){grid-row:2 / span 2;grid-column:2;align-self:center;text-align:right}
   .bank-record-table .bank-source{max-width:none}
 }
+/* Original payment stays intact; allocate it with a live balance. */
+.split-editor{border:1px solid var(--border);border-radius:14px;background:var(--surface-soft);padding:13px;display:grid;gap:12px}
+.split-editor[hidden]{display:none}
+.split-heading h3{margin:0 0 3px;font-size:15px}.split-heading p{margin:0;font-size:12px}
+.split-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:var(--surface);border:1px solid var(--border);padding:11px;border-radius:11px}
+.split-totals small{display:block;font-size:10px;color:var(--muted);margin-bottom:4px}.split-totals strong{display:block;font-size:16px;overflow-wrap:anywhere}
+#split-lines{display:grid;gap:9px}
+.split-row{padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--surface);display:grid;gap:8px}
+.split-line-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+.split-line-fields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+.split-editor-actions,.split-row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.split-row-actions .btn{font-size:11px;min-height:30px;padding:5px 8px}
+.split-breakdown{display:grid;gap:4px;font-size:11px;min-width:100px;margin:6px 0;color:var(--muted)}
+.split-breakdown>div{display:flex;gap:8px;justify-content:space-between;align-items:flex-start}
+.split-breakdown strong{white-space:nowrap;color:var(--text)}
+.split-breakdown span{overflow-wrap:anywhere}
+.split-remove:disabled,.split-add:disabled,.split-fill:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:680px){.split-editor{padding:8px}.split-totals{padding:8px;gap:5px}.split-totals strong{font-size:13px}.split-row{padding:8px}.split-line-fields{grid-template-columns:1fr 1fr}.split-row-actions{justify-content:flex-end}.bank-record-table td:nth-child(5){grid-row:2 / span 2;max-width:130px}.split-breakdown{min-width:0}.split-breakdown strong{font-size:11px}}
+
+/* Keep critical actions reachable even when large allocations require scrolling. */
+dialog:has(#split-editor:not([hidden])) .dialog-header{position:sticky;top:0;background:var(--surface);z-index:2}
+dialog:has(#split-editor:not([hidden])) .dialog-footer{position:sticky;bottom:0;z-index:2}
+@media(max-width:420px){.split-line-fields{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}}

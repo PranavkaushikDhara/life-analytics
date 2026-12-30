@@ -14,7 +14,6 @@ function financialState(){
   if(!state||state.demo||bank.environment==='sandbox')return state;
   const transactions=bank.transactions.filter(t=>!t.pending&&t.type!=='exclude'&&t.currency===state.profile.currency).flatMap(t=>{
     const base={...t,id:'bank:'+t.itemId+':'+t.id,bankId:t.id,bankItem:t.itemId,note:t.merchant||t.name};
-    if(t.parts)return t.parts.map((p,i)=>({...base,id:base.id+':'+i,category:p.category,amount:p.amount}));
     return [{...base,amount:t.type==='expense'?t.amount:Math.abs(t.amount)}];
   });
   return {...state,transactions:[...state.transactions,...transactions]};
@@ -91,34 +90,105 @@ function bankPanel(){
   if(!bank.configured)return panel('Bank connections',intro+'<p class="muted">Link your checking accounts and credit cards to import and categorize transactions automatically. Configure Plaid on the server to enable this feature.</p>'+button('Refresh connection status','bank-reload','reset','secondary'),{icon:'finance',className:'full-panel bank-panel'});
   const cards=connections.map(c=>'<div class="bank-connection"><div class="bank-connection-head"><div><strong>'+esc(c.name)+'</strong><small>'+esc(c.lastSyncAt?'Last checked '+new Date(c.lastSyncAt).toLocaleString():'Waiting for first sync')+'</small></div><span class="bank-status '+(c.error?'attention':'')+'">'+(c.error?'Needs attention':'Connected')+'</span></div><div class="bank-account-list">'+c.accounts.map(a=>'<div>'+icon('finance',16)+'<span>'+esc(a.name)+(a.mask?' · •••• '+esc(a.mask):'')+'</span><small>'+esc(a.subtype||a.type)+'</small></div>').join('')+'</div>'+(c.error?'<p class="bank-alert">'+esc(c.error)+'</p>':'')+'<div class="button-group">'+button('Sync','bank-sync','reset','secondary','data-id="'+esc(c.id)+'" '+disabled)+button('Reconnect','bank-reconnect','','secondary','data-id="'+esc(c.id)+'" '+disabled)+button('Disconnect','bank-disconnect','','danger-btn','data-id="'+esc(c.id)+'" '+disabled)+'</div></div>').join('');
   const nonCurrency=transactions.filter(t=>t.currency!==state.profile.currency).length;
-  const possibleDuplicates=bank.environment==='production'&&!state.demo?state.transactions.filter(m=>transactions.some(t=>!t.pending&&t.type===m.type&&t.currency===state.profile.currency&&t.date===m.date&&Math.abs(t.amount)===m.amount&&t.category===m.category)).length:0;
-  const body=intro+(possibleDuplicates?'<p class="bank-alert">'+possibleDuplicates+' manual entries may duplicate bank records (same date, amount and category). Review them before relying on totals.</p>':'')+'<p class="muted">'+(bank.environment==='sandbox'?'Sandbox mode · sample bank data only; excluded from real dashboard totals. ':'Production · read-only transaction access. ')+(bank.automaticSync?'Scheduled daily sync enabled.':'Use Sync to fetch newly available data.')+' Bank posting delays apply.</p>'+(state.demo?'<p class="bank-alert">Demo mode does not include bank records in totals. Start tracking to see actual imported records.</p>':'')+(nonCurrency?'<p class="bank-alert">'+nonCurrency+' transactions use a different currency and are excluded from totals. No conversion is performed.</p>':'')+'<div class="bank-connections">'+(cards||'<p class="muted">No institutions connected yet.</p>')+'</div><div class="button-group">'+button(bankBusy?'Working…':'Connect bank','bank-link','plus','primary',disabled)+button('Sync all','bank-sync','reset','secondary',disabled+(connections.length?'':' disabled'))+button('Reload','bank-reload','reset','secondary',disabled)+'</div>';
+  const possibleDuplicates=bank.environment==='production'&&!state.demo?state.transactions.filter(m=>transactions.some(t=>!t.pending&&t.type===m.type&&t.currency===state.profile.currency&&t.date===m.date&&Math.abs(t.amount)===m.amount&&(t.category===m.category||t.parts||m.parts))).length:0;
+  const body=intro+(possibleDuplicates?'<p class="bank-alert">'+possibleDuplicates+' manual entries may duplicate bank records (same date and amount, with matching category or a split). Review them before relying on totals.</p>':'')+'<p class="muted">'+(bank.environment==='sandbox'?'Sandbox mode · sample bank data only; excluded from real dashboard totals. ':'Production · read-only transaction access. ')+(bank.automaticSync?'Scheduled daily sync enabled.':'Use Sync to fetch newly available data.')+' Bank posting delays apply.</p>'+(state.demo?'<p class="bank-alert">Demo mode does not include bank records in totals. Start tracking to see actual imported records.</p>':'')+(nonCurrency?'<p class="bank-alert">'+nonCurrency+' transactions use a different currency and are excluded from totals. No conversion is performed.</p>':'')+'<div class="bank-connections">'+(cards||'<p class="muted">No institutions connected yet.</p>')+'</div><div class="button-group">'+button(bankBusy?'Working…':'Connect bank','bank-link','plus','primary',disabled)+button('Sync all','bank-sync','reset','secondary',disabled+(connections.length?'':' disabled'))+button('Reload','bank-reload','reset','secondary',disabled)+'</div>';
   return panel('Bank connections',body,{icon:'finance',className:'full-panel bank-panel'});
+}
+function bankRowActions(t){
+  const attrs='data-id="'+esc(t.id)+'" data-item="'+esc(t.itemId)+'"';
+  return '<div class="split-row-actions">'+button('Categorize','bank-edit','edit','secondary',attrs)+(t.amount>0&&t.type!=='income'?button(t.parts?'Edit split':'Split','bank-split','','secondary',attrs):'')+'</div>';
 }
 function bankTransactionsPanel(){
   if(!bank.configured||!bank.connections.length)return '';
   const tx=bank.transactions,review=tx.filter(t=>t.review&&!t.pending).length;
   const filtered=tx.filter(t=>bankFilter==='all'||bankFilter==='review'&&t.review&&!t.pending||bankFilter==='excluded'&&t.type==='exclude'&&!t.pending||bankFilter==='pending'&&t.pending);
   const pages=Math.max(1,Math.ceil(filtered.length/40));bankPage=Math.min(bankPage,pages-1);
-  const rows=filtered.slice(bankPage*40,(bankPage+1)*40).map(t=>'<tr><td>'+esc(t.date)+'</td><td><strong>'+esc(t.merchant||t.name)+'</strong><small class="bank-source">'+esc(t.institution+' · '+t.account)+'</small></td><td>'+esc(t.pending?'Pending':t.category)+(t.review?' <span class="bank-status attention">Review</span>':'')+'</td><td class="'+(t.amount<0?'positive':'negative')+'"><strong>'+esc(bankAmount(t))+'</strong></td><td>'+ (t.pending?'—':button('Categorize','bank-edit','edit','secondary','data-id="'+esc(t.id)+'" data-item="'+esc(t.itemId)+'"'))+'</td></tr>');
+  const rows=filtered.slice(bankPage*40,(bankPage+1)*40).map(t=>'<tr><td>'+esc(t.date)+'</td><td><strong>'+esc(t.merchant||t.name)+'</strong><small class="bank-source">'+esc(t.institution+' · '+t.account)+'</small></td><td>'+esc(t.pending?'Pending':t.category)+splitSummary(t.parts,t.currency)+(t.review?' <span class="bank-status attention">Review</span>':'')+'</td><td class="'+(t.amount<0?'positive':'negative')+'"><strong>'+esc(bankAmount(t))+'</strong></td><td>'+ (t.pending?'—':bankRowActions(t))+'</td></tr>');
   const filters='<div class="bank-filter">'+[['all','All'],['review','Review ('+review+')'],['excluded','Excluded'],['pending','Pending']].map(([k,v])=>button(v,'bank-filter','',k===bankFilter?'primary':'secondary','data-filter="'+k+'"')).join('')+'</div>';
   return panel('Imported bank transactions', '<p class="muted">All imported history. Pending and excluded transfers are not included in totals. Refunds reduce expenses. Review categories and remove matching manual entries to avoid duplicates.</p>'+filters+(rows.length?'<div class="bank-record-table">'+tableWrap(['Date','Merchant / account','Category','Amount','Actions'],rows)+'</div>':'<p class="muted">No transactions in this view.</p>')+'<div class="bank-pager"><span>'+filtered.length+' records · Page '+(bankPage+1)+' of '+pages+'</span><div class="button-group">'+button('Previous','bank-prev','left','secondary',bankPage===0?'disabled':'')+button('Next','bank-next','right','secondary',bankPage>=pages-1?'disabled':'')+'</div></div>'+button('Export imported CSV','bank-export','download','secondary'),{icon:'list',className:'full-panel bank-panel'});
 }
-function bankEdit(itemId,transactionId){
+function splitSummary(parts,cc){
+  if(!parts?.length)return '';
+  return '<div class="split-breakdown">'+parts.map(p=>'<div><span>'+esc(p.category)+(p.note?' · '+esc(p.note):'')+'</span><strong>'+esc(C.money(p.amount,cc))+'</strong></div>').join('')+'</div>';
+}
+function splitRow(part,index){
+  return '<div class="split-row" data-split-row><div class="split-line-head"><strong>Allocation '+index+'</strong><button type="button" class="icon-btn split-remove" aria-label="Remove allocation '+index+'" title="Remove allocation">'+icon('trash',17)+'</button></div><div class="split-line-fields"><label>Category<select class="split-category" aria-label="Allocation '+index+' category">'+C.CATEGORIES.map(c=>option(c,c,part.category||'Groceries')).join('')+'</select></label><label>Amount<input class="split-amount" aria-label="Allocation '+index+' amount" type="number" min="0.01" max="1000000000" step="0.01" inputmode="decimal" value="'+esc(part.amount??'')+'"></label></div><label>Item / note (optional)<input class="split-note" aria-label="Allocation '+index+' note" maxlength="120" value="'+esc(part.note??'')+'" placeholder="e.g. Lamp"></label></div>';
+}
+function splitEditor(parts,visible){
+  const initial=parts?.length?parts:[{category:'Groceries'},{category:'Home & household'}];
+  return '<section id="split-editor" class="split-editor" '+(visible?'':'hidden')+'><div class="split-heading"><div><h3>Split payment</h3><p class="muted">Allocate the original payment to 2–'+C.MAX_SPLIT_PARTS+' categories.</p></div></div><div class="split-totals"><div><small>Original payment</small><strong data-split-total>—</strong></div><div><small>Allocated</small><strong data-split-allocated>—</strong></div><div><small>Remaining</small><strong data-split-remaining aria-live="polite">—</strong></div></div><div id="split-lines">'+initial.map((p,i)=>splitRow(p,i+1)).join('')+'</div><div class="split-editor-actions"><button type="button" class="btn secondary split-add">'+icon('plus',17)+' Add category</button><button type="button" class="btn secondary split-fill">Fill remaining</button></div></section>';
+}
+function installSplitEditor(getAmount,cc){
+  const editor=dialog.querySelector('#split-editor');
+  // The application owns all fields within this editor; no values are taken from another transaction.
+  const rows=()=>Array.from(editor.querySelectorAll('[data-split-row]'));
+  function parts(){
+    return rows().map(row=>({category:row.querySelector('.split-category').value,amount:Number(row.querySelector('.split-amount').value)||0,note:row.querySelector('.split-note').value.trim()}));
+  }
+  function update(){
+    if(typeof editor.querySelectorAll!=='function')return;
+    for(const input of editor.querySelectorAll('.split-category,.split-amount,.split-note'))input.disabled=editor.hidden;
+    if(editor.hidden)return;
+    const amount=getAmount(),allocated=parts().reduce((n,p)=>n+C.cents(p.amount),0),total=Number.isFinite(amount)?C.cents(amount):0,left=total-allocated;
+    editor.querySelector('[data-split-total]').textContent=C.money(total/100,cc);
+    editor.querySelector('[data-split-allocated]').textContent=C.money(allocated/100,cc);
+    const remainder=editor.querySelector('[data-split-remaining]');remainder.textContent=left<0?'Over '+C.money(-left/100,cc):C.money(left/100,cc);remainder.className=left===0&&total>0?'positive':left<0?'negative':'';
+    const lines=rows();
+    lines.forEach((row,i)=>{
+      row.querySelector('.split-line-head strong').textContent='Allocation '+(i+1);
+      const remove=row.querySelector('.split-remove');remove.disabled=lines.length<=2;remove.setAttribute('aria-label','Remove allocation '+(i+1));
+      for(const [cls,label] of [['.split-category','category'],['.split-amount','amount'],['.split-note','note']])row.querySelector(cls).setAttribute('aria-label','Allocation '+(i+1)+' '+label);
+    });
+    editor.querySelector('.split-add').disabled=lines.length>=C.MAX_SPLIT_PARTS;
+    editor.querySelector('.split-fill').disabled=left<=0;
+    const error=dialog.querySelector('#form-error');
+    if(C.validParts(parts(),amount)&&error.textContent==='Split allocations must be positive and equal the original payment exactly.')error.textContent='';
+  }
+  editor.addEventListener('input',update);
+  editor.addEventListener('click',e=>{
+    const add=e.target.closest('.split-add'),remove=e.target.closest('.split-remove'),fill=e.target.closest('.split-fill');
+    if(add&&rows().length<C.MAX_SPLIT_PARTS){
+      editor.querySelector('#split-lines').insertAdjacentHTML('beforeend',splitRow({category:'Other'},rows().length+1));
+      rows().at(-1).querySelector('.split-amount').focus();
+    }
+    if(remove&&rows().length>2)remove.closest('[data-split-row]').remove();
+    if(fill){
+      const left=C.cents(getAmount()||0)-parts().reduce((n,p)=>n+C.cents(p.amount),0);
+      if(left>0){
+        const inputs=rows().map(row=>row.querySelector('.split-amount')),target=inputs.find(input=>!input.value||Number(input.value)===0)||inputs.at(-1);
+        target.value=((C.cents(Number(target.value)||0)+left)/100).toFixed(2);target.focus();
+      }
+    }
+    update();
+  });
+  // The small VM-based UI harness has no real DOM collection API. Browser tests exercise these controls.
+  if(typeof editor.querySelectorAll==='function')update();
+  return {update,read(){
+    const p=parts();
+    if(!C.validParts(p,getAmount()))throw Error('Split allocations must be positive and equal the original payment exactly.');
+    return C.cleanParts(p);
+  }};
+}
+function bankEdit(itemId,transactionId,forceSplit=false){
   const t=bank.transactions.find(x=>x.itemId===itemId&&x.id===transactionId),item=bank.connections.find(x=>x.id===itemId);
   if(!t||!item||t.pending)return;
-  const cc=t.classification||{},value=cc.parts?'split':cc.type==='exclude'?'exclude':cc.type+':'+cc.category;
-  const opts=option('exclude','Exclude from finances',value)+C.CATEGORIES.map(c=>option('expense:'+c,c,value)).join('')+(t.amount<0?C.INCOME_CATEGORIES.map(c=>option('income:'+c,c,value)).join(''):'')+(t.amount>0?option('split','Split into two expenses',value):'');
-  const part1=cc.parts?.[0]||{},part2=cc.parts?.[1]||{};
-  const splitFields='<div id="bank-split" '+(value==='split'?'':'hidden')+'><div class="form-grid"><label>First category<select name="cat1">'+C.CATEGORIES.map(c=>option(c,c,part1.category||'Groceries')).join('')+'</select></label>'+field('First amount','amount1','number',part1.amount??'','min="0.01" step="0.01"')+'<label>Second category<select name="cat2">'+C.CATEGORIES.map(c=>option(c,c,part2.category||'Other')).join('')+'</select></label>'+field('Second amount','amount2','number',part2.amount??'','min="0.01" step="0.01"')+'</div><p class="muted">The two amounts must equal the imported debit exactly.</p></div>';
-  modal('Categorize bank transaction','<p><strong>'+esc(t.merchant||t.name)+'</strong> · '+esc(bankAmount(t))+'</p><label>Classification<select name="classification">'+opts+'</select></label>'+splitFields+'<label class="bank-check"><input type="checkbox" name="remember" value="yes"> Apply the same category to this merchant and payment direction</label><label class="bank-check"><input type="checkbox" name="reset" value="yes"> Remove this transaction override (merchant rules still apply)</label>','Save category',async form=>{
+  const cc=t.classification||{},value=(cc.parts||forceSplit&&t.amount>0)?'split':cc.type==='exclude'?'exclude':cc.type+':'+cc.category;
+  const opts=option('exclude','Exclude from finances',value)+C.CATEGORIES.map(c=>option('expense:'+c,c,value)).join('')+(t.amount<0?C.INCOME_CATEGORIES.map(c=>option('income:'+c,c,value)).join(''):'')+(t.amount>0?option('split','Split payment',value):'');
+  let editor;
+  modal(forceSplit||cc.parts?'Split payment':'Categorize bank transaction','<p><strong>'+esc(t.merchant||t.name)+'</strong> · '+esc(bankAmount(t))+'</p><label>Classification<select name="classification">'+opts+'</select></label>'+splitEditor(cc.parts,value==='split')+'<label class="bank-check"><input type="checkbox" name="remember" value="yes" '+(value==='split'?'disabled':'')+'> Apply the same category to this merchant and payment direction</label><label class="bank-check"><input type="checkbox" name="reset" value="yes"> Remove this transaction override (merchant rules still apply)</label>','Save category',async form=>{
     const selectedValue=String(form.get('classification'));let classification;
-    if(selectedValue==='split')classification={type:'expense',category:'Other',parts:[{category:String(form.get('cat1')),amount:readNumber(form,'amount1')},{category:String(form.get('cat2')),amount:readNumber(form,'amount2')}]};
+    if(form.get('reset')==='yes')return bankAction('edit',{itemId,transactionId,revision:item.revision,reset:true},'Category reset.');
+    if(selectedValue==='split')classification={type:'expense',category:'Other',parts:editor.read()};
     else if(selectedValue==='exclude')classification={type:'exclude',category:''};
     else {const [type,category]=selectedValue.split(':');classification={type,category};}
-    return bankAction('edit',{itemId,transactionId,revision:item.revision,classification,remember:form.get('remember')==='yes'&&selectedValue!=='split',reset:form.get('reset')==='yes'},'Category saved.');
+    return bankAction('edit',{itemId,transactionId,revision:item.revision,classification,remember:form.get('remember')==='yes'&&selectedValue!=='split'},'Category saved.');
   },{wide:true});
-  dialog.querySelector('[name="classification"]').addEventListener('change',e=>{dialog.querySelector('#bank-split').hidden=e.target.value!=='split';});
+  editor=installSplitEditor(()=>t.amount,t.currency);
+  dialog.querySelector('[name="classification"]').addEventListener('change',e=>{
+    dialog.querySelector('#split-editor').hidden=e.target.value!=='split';
+    dialog.querySelector('[name="remember"]').disabled=e.target.value==='split';
+    editor.update();
+  });
 }
 function bankCSV(){
   const rows=[['Date','Institution','Account','Merchant','Currency','Bank amount (positive debit)','Category','Type','Pending','Review','Split']];
@@ -144,7 +214,13 @@ async function loadCloud({initial=false}={}){
     const response=await fetch('/api/dashboard',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
     if(response.status===401){clearBank();state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';const e=new URLSearchParams(window.location.search).get('authError');loginView(authMessages[e]??'');if(e)window.history.replaceState(null,'','/');return;}
     if(!response.ok){
-      if(!state)loginView('The cloud service is not configured or temporarily unavailable. Verify the Vercel environment variables and database migration.',false);
+      if(!state){
+        let detail;try{detail=await response.json();}catch{}
+        const message=detail?.error==='wrong_origin'?'This address does not match APP_URL in Vercel. Use the configured production URL, or update APP_URL and redeploy.':
+          response.status===404?'The cloud API is missing. Verify the Vercel project root and deployment settings.':
+          'The cloud service is not configured or temporarily unavailable. Verify the Vercel environment variables and database migration.';
+        loginView(message,false);
+      }
       else {storageWarning='Could not load the latest cloud records. Your displayed data may be out of date.';conflict=true;render();}
       return;
     }
@@ -319,8 +395,8 @@ function transactionTable(items){
   if(!items.length)return empty('No transactions recorded through this date.',button('Add expense','transaction','plus','primary','data-kind="expense"'));
   return tableWrap(['Date','Category','Type','Amount','Note','Actions'],items.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>{
     const refund=t.type==='expense'&&t.amount<0,positive=t.type==='income'||refund;
-    const actions=t.bankId?button('Categorize','bank-edit','edit','secondary','data-id="'+esc(t.bankId)+'" data-item="'+esc(t.bankItem)+'"'):iconBtn('Edit transaction','transaction','edit','data-id="'+esc(t.id)+'"')+iconBtn('Delete transaction','delete-transaction','trash','data-id="'+esc(t.id)+'"');
-    return '<tr><td>'+esc(C.dateLabel(t.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(t.category)+'</strong></td><td><span class="type-pill '+t.type+'">'+esc(refund?'refund':t.type)+'</span></td><td class="'+(positive?'positive':'negative')+'"><strong>'+esc((positive?'+':'−')+cash(Math.abs(t.amount)))+'</strong></td><td class="wrap-cell">'+esc(t.note||'—')+(t.bankId?'<small class="bank-source">'+esc(t.institution)+' · Imported</small>':'')+'</td><td class="table-actions">'+actions+'</td></tr>';
+    const actions=t.bankId?bankRowActions({...t,id:t.bankId,itemId:t.bankItem}):'<div class="split-row-actions">'+iconBtn('Edit transaction','transaction','edit','data-id="'+esc(t.id)+'"')+iconBtn('Delete transaction','delete-transaction','trash','data-id="'+esc(t.id)+'"')+(t.type==='expense'?button(t.parts?'Edit split':'Split','manual-split','','secondary','data-id="'+esc(t.id)+'"'):'')+'</div>';
+    return '<tr><td>'+esc(C.dateLabel(t.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(t.parts?'Split':t.category)+'</strong>'+splitSummary(t.parts,currency())+'</td><td><span class="type-pill '+t.type+'">'+esc(refund?'refund':t.type)+'</span></td><td class="'+(positive?'positive':'negative')+'"><strong>'+esc((positive?'+':'−')+cash(Math.abs(t.amount)))+'</strong></td><td class="wrap-cell">'+esc(t.note||'—')+(t.bankId?'<small class="bank-source">'+esc(t.institution)+' · Imported</small>':'')+'</td><td class="table-actions">'+actions+'</td></tr>';
   }));
 }
 function financePage(){
@@ -390,16 +466,27 @@ function workoutModal(id=''){
     selected=record.date;return mutate(s=>{s.workouts=s.workouts.filter(x=>x.id!==record.id);s.workouts.push(record);},existing?'Workout updated.':'Workout logged.');
   },{focus:'type'});
 }
-function transactionModal(type='expense',id=''){
+function transactionModal(type='expense',id='',forceSplit=false){
   const existing=state.transactions.find(t=>t.id===id);
   const t=existing??{date:selected,type:type==='income'?'income':'expense',category:type==='income'?'Salary':'Groceries',amount:null,note:''};
-  const opts=(type,selected)=> (type==='income'?C.INCOME_CATEGORIES:C.CATEGORIES).map(x=>option(x,x,selected)).join('');
-  modal(existing?'Edit transaction':t.type==='income'?'Add income':'Add expense',inputDate(t.date)+'<div class="form-grid"><label>Transaction type<select name="type">'+option('expense','Expense',t.type)+option('income','Income',t.type)+'</select></label><label>Category<select name="category">'+opts(t.type,t.category)+'</select></label></div>'+field('Amount ('+currency()+')','amount','number',t.amount,'required min="0.01" max="1000000000" step="0.01"')+textarea('Note','note',t.note),'Save transaction',form=>{
-    const record={id:existing?.id??C.uid(),date:String(form.get('date')),type:String(form.get('type')),category:String(form.get('category')),amount:readNumber(form,'amount'),note:String(form.get('note')??'').trim()};
+  const chosen=t.parts||forceSplit&&t.type==='expense'?'split':t.category;
+  const opts=(type,selected)=> (type==='income'?C.INCOME_CATEGORIES:C.CATEGORIES).map(x=>option(x,x,selected)).join('')+(type==='expense'?option('split','Split payment',selected):'');
+  let editor;
+  modal(forceSplit||t.parts?'Split payment':existing?'Edit transaction':t.type==='income'?'Add income':'Add expense',inputDate(t.date)+'<div class="form-grid"><label>Transaction type<select name="type">'+option('expense','Expense',t.type)+option('income','Income',t.type)+'</select></label><label>Category<select name="category">'+opts(t.type,chosen)+'</select></label></div>'+field('Original payment ('+currency()+')','amount','number',t.amount,'required min="0.01" max="1000000000" step="0.01"')+textarea('Merchant / note','note',t.note)+splitEditor(t.parts,chosen==='split'),'Save transaction',form=>{
+    const kind=String(form.get('type')),category=String(form.get('category')),record={id:existing?.id??C.uid(),date:String(form.get('date')),type:kind,category:category==='split'?'Other':category,amount:readNumber(form,'amount'),note:String(form.get('note')??'').trim()};
     if(!C.validDate(record.date))throw Error('Choose a valid date.');
+    if(category==='split'){
+      if(kind!=='expense')throw Error('Only expense payments can be split.');
+      record.parts=editor.read();
+    }
     selected=record.date;return mutate(s=>{s.transactions=s.transactions.filter(x=>x.id!==record.id);s.transactions.push(record);},existing?'Transaction updated.':'Transaction added.');
-  },{focus:'amount'});
-  dialog.querySelector('[name="type"]').addEventListener('change',e=>dialog.querySelector('[name="category"]').innerHTML=opts(e.target.value,e.target.value==='income'?'Salary':'Groceries'));
+  },{wide:true,focus:'amount'});
+  const amount=dialog.querySelector('[name="amount"]'),category=dialog.querySelector('[name="category"]');
+  editor=installSplitEditor(()=>Number(amount.value)||0,currency());
+  const toggle=()=>{dialog.querySelector('#split-editor').hidden=category.value!=='split';if(typeof dialog.querySelector('#split-editor').querySelectorAll==='function')editor.update();};
+  dialog.querySelector('[name="type"]').addEventListener('change',e=>{category.innerHTML=opts(e.target.value,e.target.value==='income'?'Salary':'Groceries');toggle();});
+  category.addEventListener('change',toggle);
+  amount.addEventListener('input',()=>editor.update());
 }
 function goalModal(){
   const labels={steps:'Daily steps',weight:'Target weight (kg)',sleep:'Daily sleep (hours)',water:'Daily water (L)',workouts:'Workout days per week',budget:'Monthly expense budget ('+currency()+')',savings:'Annual net savings target ('+currency()+')'};
@@ -423,6 +510,8 @@ function action(e){
     case 'bank-reload':if(!bankBusy){bankBusy=true;refreshBanks().finally(()=>{bankBusy=false;render();});}break;
     case 'bank-disconnect':confirmModal('Disconnect this institution?','Plaid access will be revoked and this institution’s imported records removed from reports. Export imported CSV first if you want a copy. Your manual entries are unchanged.','Disconnect',()=>bankAction('disconnect',{itemId:el.dataset.id},'Bank disconnected.'));break;
     case 'bank-edit':bankEdit(el.dataset.item,el.dataset.id);break;
+    case 'bank-split':bankEdit(el.dataset.item,el.dataset.id,true);break;
+    case 'manual-split':transactionModal('expense',el.dataset.id,true);break;
     case 'bank-filter':bankFilter=el.dataset.filter;bankPage=0;render();break;
     case 'bank-prev':bankPage=Math.max(0,bankPage-1);render();break;
     case 'bank-next':bankPage++;render();break;

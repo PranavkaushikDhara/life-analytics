@@ -70,9 +70,10 @@ test('embedded PostgreSQL: scoped connections, one-time flow, cursor pages/retry
     assert.equal(edited.transactions.find(t=>t.id==='grocery').category,'Luxury');
     await assert.rejects(()=>service.edit('one',{itemId:item.id,transactionId:'grocery',revision:item.revision,classification:{type:'expense',category:'Rent'}}),/changed/);
     syncMode=1;edited=await service.sync('one');assert(!edited.transactions.some(t=>t.id==='pending'));assert(edited.transactions.some(t=>t.id==='posted'));assert.equal(edited.transactions.find(t=>t.id==='same').category,'Luxury');
-    const split={type:'expense',category:'Other',parts:[{category:'Groceries',amount:30},{category:'Luxury',amount:20}]};
+    const split={type:'expense',category:'Other',parts:[{category:'Groceries',amount:30},{category:'Home & household',amount:10,note:'Lamp'},{category:'Other',amount:10}]};
     edited=await service.edit('one',{itemId:item.id,transactionId:'grocery',revision:edited.connections[0].revision,classification:split});
-    assert.equal(edited.transactions.find(t=>t.id==='grocery').parts.length,2);
+    assert.deepEqual(edited.transactions.find(t=>t.id==='grocery').parts,split.parts);
+    assert.deepEqual((await service.read('one')).transactions.find(t=>t.id==='grocery').parts,split.parts);
     const credits=await service.start('one',item.id);await service.repair('one',{flow:credits.flow});await assert.rejects(()=>service.cron('Bearer invalid'),/Unauthorized/);
     assert.equal((await service.cron('Bearer '+config.cronSecret)).success,1);
     const handlers=createBankHandlers({service,origin:'https://test.example',auth:async r=>r.headers.get('cookie')==='session=one'?{sub:'one'}:null});
