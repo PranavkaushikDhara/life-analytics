@@ -1,0 +1,16 @@
+{
+  "name": "life-analytics-2027",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private, local-first personal health and finance dashboard.",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node build.mjs",
+    "test": "npm run build && node --test tests/core.test.mjs tests/ui.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

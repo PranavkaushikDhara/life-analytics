@@ -1,0 +1,266 @@
+import * as C from './core.js';
+import { esc,icon,metricColor,progress,ring,empty,panel,textMetric,trendChart,barChart,donut } from './ui.js';
+const app=document.querySelector('#app'),dialog=document.querySelector('#dialog'),toast=document.querySelector('#toast');
+const themes={minimal:'Minimal',midnight:'Premium dark',bento:'Bento grid',glass:'Glassmorphism',analyst:'Professional',calendar:'Calendar-centric'};
+const nav=[['dashboard','dashboard','Overview'],['health','health','Health & fitness'],['finance','finance','Finances'],['calendar','calendar','Calendar'],['goals','goals','Goals & targets'],['reports','reports','Reports'],['settings','settings','Settings']];
+const pageNames=Object.fromEntries(nav.map(([k,,n])=>[k,n]));
+let state, storageWarning='', storageLocked=false, page='dashboard', selected=C.dateKey(), period='7D', chartMetric='steps', mobileNav=false, modalFocus=null, toastTimer;
+try {
+  const saved=localStorage.getItem(C.KEY);
+  if(saved){try{state=C.validateState(JSON.parse(saved));}catch(err){storageLocked=true;throw err;}}else state=C.demoState(selected);
+  if(!saved)localStorage.setItem(C.KEY,JSON.stringify(state));
+} catch(e) {state=C.blankState();storageWarning=storageLocked?'Existing saved data could not be read. It will not be overwritten until you explicitly restore a backup or clear records in Settings.':'Browser storage is unavailable. Export a backup before leaving.';}
+const currency=()=>state.profile.currency;
+const cash=n=>C.money(n,currency());
+const current=()=>C.getDay(state,selected);
+const today=()=>C.dateKey();
+const fmtDate=(d=selected)=>C.dateLabel(d);
+const button=(label,act,ico='',cls='secondary',extra='')=>'<button type="button" class="btn '+cls+'" data-action="'+act+'" '+extra+'>'+(ico?icon(ico,17):'')+esc(label)+'</button>';
+const iconBtn=(label,act,ico,extra='')=>'<button type="button" class="icon-btn" aria-label="'+esc(label)+'" title="'+esc(label)+'" data-action="'+act+'" '+extra+'>'+icon(ico,18)+'</button>';
+const option=(v,label,selectedValue)=>'<option value="'+esc(v)+'" '+(v===selectedValue?'selected':'')+'>'+esc(label)+'</option>';
+function notify(msg,error=false){toast.textContent=msg;toast.className='visible '+(error?'error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.className='',4500);}
+function save(next,message){
+  try{state=C.validateState(next);}catch(e){if(dialog.open)dialog.querySelector('#form-error').textContent=e.message;notify(e.message,true);return false;}
+  try{if(storageLocked)throw Error('Storage locked');localStorage.setItem(C.KEY,JSON.stringify(state));storageWarning='';}
+  catch(e){storageWarning=storageLocked?'Existing saved data is protected. Changes are in memory only. Restore a backup or clear records in Settings to unlock storage.':'Browser storage is unavailable or full. Changes are held in memory only. Export a JSON backup before closing.';}
+  render();if(message)notify(storageWarning?message+' (Not saved to browser storage.)':message,!!storageWarning);return true;
+}
+function replace(next,message){storageLocked=false;return save(next,message);}
+function mutate(fn,message){const next=structuredClone(state);fn(next);return save(next,message);}
+function initials(){return state.profile.name.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()).join('');}
+function greet(){const h=new Date().getHours();return h<12?'Good morning':h<18?'Good afternoon':'Good evening';}
+function navHTML(){return nav.map(([k,ico,label])=>'<button type="button" class="nav-item '+(page===k?'active':'')+'" data-action="navigate" data-page="'+k+'" aria-label="'+esc(label)+'" '+(page===k?'aria-current="page"':'')+'>'+icon(ico,21)+'<span>'+label+'</span></button>').join('');}
+function render(){
+  document.documentElement.dataset.theme=state.profile.theme;
+  document.title=pageNames[page]+' · Life Analytics 2027';
+  const theme=state.profile.theme, defaultTitle=page==='dashboard'?greet()+', '+state.profile.name.split(/\s+/)[0]:pageNames[page];
+  app.innerHTML='<div class="shell">'+(mobileNav?'<button class="nav-scrim" type="button" data-action="toggle-nav" aria-label="Close navigation"></button>':'')+'<aside class="sidebar '+(mobileNav?'open':'')+'"><div class="brand"><span class="brand-mark">'+icon('logo',25)+'</span><span><strong>Life Analytics</strong><small>2027</small></span>'+iconBtn('Close navigation','toggle-nav','close','data-nav-close')+'</div><nav aria-label="Main navigation">'+navHTML()+'</nav><div class="sidebar-foot"><div class="local-badge">'+icon('shield',17)+'<span>Private workspace<small>Stored on this device</small></span></div><button class="profile-mini" data-action="navigate" data-page="settings"><span class="avatar">'+esc(initials())+'</span><span><strong>'+esc(state.profile.name)+'</strong><small>Personal dashboard</small></span>'+icon('right',16)+'</button></div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left">'+iconBtn('Toggle navigation','toggle-nav','menu')+'<span class="breadcrumb">Life Analytics <span>/</span> '+esc(pageNames[page])+'</span></div><div class="topbar-controls"><label class="theme-picker">'+icon('palette',17)+'<select id="theme-select" aria-label="Dashboard style">'+Object.entries(themes).map(([k,v])=>option(k,v,theme)).join('')+'</select></label><div class="date-picker">'+iconBtn('Previous day','date-prev','left')+'<label class="date-input-label">'+icon('calendar',18)+'<input type="date" id="selected-date" aria-label="Selected date" min="1900-01-01" max="2200-12-31" value="'+selected+'"></label>'+iconBtn('Next day','date-next','right')+'</div>'+button('Today','today','','secondary','aria-label="Go to today"')+'</div></header><main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">'+(page==='dashboard'?'YOUR PERSONAL DASHBOARD':esc(fmtDate()))+'</div><h1>'+esc(defaultTitle)+'</h1><p>'+esc(page==='dashboard'?'Your health, fitness and finances in one place.':{health:'Track your daily activity, recovery and workouts.',finance:'Understand what comes in, what goes out and what remains.',calendar:'Review your daily records across the month.',goals:'Set your own targets and monitor progress.',reports:'Explore your recorded data over time.',settings:'Manage your profile, goals and local data.'}[page])+'</p></div><div class="heading-actions">'+button('Log daily metrics','daily','plus','primary')+'</div></div>'+
+  (storageWarning?'<div class="warning" role="alert">'+icon('info',20)+esc(storageWarning)+'</div>':'')+
+  (state.demo?'<div class="demo-banner"><div>'+icon('info',18)+'<span><strong>Demo mode</strong> · These are illustrative records, not your real data.</span></div>'+button('Start tracking','start-real','', 'secondary')+'</div>':'')+
+  ({dashboard:dashboard,health:health,finance:financePage,calendar:calendarPage,goals:goalsPage,reports:reportsPage,settings:settingsPage}[page]())+
+  '<footer>Life Analytics 2027 <span>•</span> Personal data stays in this browser.</footer></main></div></div>';
+  // Add proper mobile-only class without duplicate attributes.
+  const toggle=app.querySelector('.topbar-left [data-action="toggle-nav"]');toggle.classList.add('mobile-toggle');toggle.setAttribute('aria-expanded',String(mobileNav));
+}
+function quickActions(){
+  return '<div class="quick-actions">'+[['steps','Log steps','daily','steps'],['weight','Log weight','daily','weight'],['sleep','Log sleep','daily','sleep'],['water','Log water','daily','water'],['workout','Log workout','workout',''],['expense','Add expense','transaction','expense'],['salary','Add income','transaction','income']].map(([ico,label,act,type])=>'<button class="quick-btn" data-action="'+act+'" data-kind="'+type+'" style="--metric:'+metricColor[ico]+'">'+icon(ico,20)+'<span>'+label+'</span></button>').join('')+'</div>';
+}
+function healthCards(includeFinance=false){
+  const d=current(),g=state.goals,w=C.inPeriod(state.workouts,selected,selected),lastW=C.latestMetric(state,'weight',selected),month=C.finance(state,C.monthStart(selected),selected);
+  const prevW=C.latestMetric(state,'weight',C.addDays(selected,-7))?.value;
+  const delta=lastW&&prevW!=null?C.round(lastW.value-prevW,1):null;
+  const cards=[
+    ['steps','Steps',C.formatNum(d.steps),d.steps==null?'Not logged':'of '+C.formatNum(g.steps)+' steps',d.steps==null?null:C.percent(d.steps,g.steps),'daily','steps'],
+    ['weight','Weight',lastW?C.formatNum(lastW.value,1)+' kg':'—',lastW?(lastW.date===selected?(delta==null?'Logged today':(delta>0?'+':'')+delta+' kg vs 7 days ago'):'Last logged '+C.dateLabel(lastW.date,{month:'short',day:'numeric'})):'Not logged',null,'daily','weight'],
+    ['sleep','Sleep',C.duration(d.sleep),d.sleep==null?'Not logged':'Target '+C.duration(g.sleep),d.sleep==null?null:C.percent(d.sleep,g.sleep),'daily','sleep'],
+    ['water','Water',d.water==null?'—':C.formatNum(d.water,2)+' L',d.water==null?'Not logged':'of '+C.formatNum(g.water,2)+' L',d.water==null?null:C.percent(d.water,g.water),'daily','water'],
+    ['workout','Workout',w.length?(w.length===1?w[0].type:w.length+' sessions'):'—',w.length?w.reduce((a,x)=>a+x.minutes,0)+' min logged':'Not logged',w.length?100:null,'workout','']
+  ];
+  if(includeFinance)cards.push(['expense','Expenses (MTD)',cash(month.spent),'of '+cash(g.budget)+' budget',C.percent(month.spent,g.budget),'transaction','expense'],['salary','Salary (MTD)',cash(month.salary),'Received this month',null,'transaction','income']);
+  return '<div class="metric-grid '+(includeFinance?'seven':'')+'">'+cards.map(([k,label,value,sub,p,act,kind])=>'<button class="metric-card metric-'+k+'" data-action="'+act+'" data-kind="'+kind+'" aria-label="'+esc(label+': '+value+'. Log '+label)+'" style="--metric:'+metricColor[k]+'"><div class="metric-top"><span class="metric-icon">'+icon(k,23)+'</span><span>'+esc(label)+'</span>'+icon('plus',15)+'</div><strong class="metric-value">'+esc(value)+'</strong><div class="metric-sub">'+esc(sub)+'</div>'+(p!==null?'<div class="metric-progress">'+progress(p,metricColor[k])+'<small>'+p+'%</small></div>':'<div class="metric-bottom-line"></div>')+'</button>').join('')+'</div>';
+}
+function glance(){
+  const d=current(),g=state.goals,s=C.score(state,selected),workouts=C.inPeriod(state.workouts,selected,selected);
+  const rows=[['steps','Steps',d.steps==null?'—':C.formatNum(d.steps)+' / '+C.formatNum(g.steps)],['weight','Weight',textMetric('weight',d.weight)],['sleep','Sleep',textMetric('sleep',d.sleep)],['water','Water',d.water==null?'—':C.formatNum(d.water,2)+' / '+g.water+' L'],['workout','Workout',workouts.length?workouts.length+' logged':'Not logged']];
+  return panel(selected===today()?'Today at a glance':'Selected day at a glance','<div class="glance-layout">'+ring(s,'Logged goals',s==null?'var(--track)':'var(--accent)')+'<div class="glance-list">'+rows.map(([k,label,value])=>'<div><span style="color:'+metricColor[k]+'">'+icon(k,19)+'</span><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join('')+'</div></div><p class="muted fine">Score averages recorded step, sleep, water and completed-workout targets; missing metrics are excluded.</p>',{icon:'health',className:'glance-panel'});
+}
+function expensePanel(){
+  const f=C.finance(state,C.monthStart(selected),selected),p=C.percent(f.spent,state.goals.budget);
+  return panel('Expenses · '+C.dateLabel(selected,{month:'short'}),'<div class="panel-value-row"><div><strong class="large-number">'+esc(cash(f.spent))+'</strong><p class="muted">of '+esc(cash(state.goals.budget))+' budget</p></div><span class="pill '+(p>100?'danger':'')+'">'+p+'% used</span></div>'+progress(p,p>100?'var(--danger)':'var(--accent)')+donut(f.categories,f.spent,currency()),{icon:'expense',className:'expense-panel',action:iconBtn('Add expense','transaction','plus','data-kind="expense"')});
+}
+function salaryPanel(){
+  const f=C.finance(state,C.monthStart(selected),selected),p=f.savingsRate;
+  return panel('Salary & cash flow','<div class="salary-highlight"><span>'+icon('salary',21)+' Salary received</span><strong>'+esc(cash(f.salary))+'</strong></div><div class="finance-list">'+[['Total income',f.received,'positive'],['Expenses',f.spent,'negative'],['Net cash flow',f.savings,f.savings>=0?'positive':'negative']].map(([label,n,cls])=>'<div><span>'+label+'</span><strong class="'+cls+'">'+esc(label==='Expenses'&&n>0?'−'+cash(n):cash(n))+'</strong></div>').join('')+'<div><span>Savings rate</span><strong class="'+(p!=null&&p<0?'negative':'positive')+'">'+(p==null?'—':p+'%')+'</strong></div></div>',{icon:'salary',className:'salary-panel',action:iconBtn('Add income','transaction','plus','data-kind="income"')});
+}
+function rangeControl(){return '<div class="segments" aria-label="Report period">'+C.PERIODS.map(p=>'<button data-action="period" data-period="'+p+'" aria-pressed="'+(period===p)+'" class="'+(period===p?'selected':'')+'">'+p+'</button>').join('')+'</div>';}
+function metricControl(){return '<div class="segments metric-segments" aria-label="Metric selection">'+Object.keys(C.METRICS).map(k=>'<button data-action="metric" data-metric="'+k+'" aria-pressed="'+(chartMetric===k)+'" class="'+(chartMetric===k?'selected':'')+'">'+C.METRICS[k].label+'</button>').join('')+'</div>';}
+function trendsPanel(title='Health trends'){
+  const start=C.periodStart(selected,period),avg=C.metricAverage(state,chartMetric,start,selected),values=C.metricValues(state,chartMetric,start,selected);
+  return panel(title,'<div class="trend-controls">'+metricControl()+'<div class="trend-value"><strong>'+esc(textMetric(chartMetric,avg))+'</strong><small>Average · logged days</small></div></div>'+trendChart(values,chartMetric,metricColor[chartMetric],state.goals[chartMetric]),{icon:'trend',className:'trend-panel',action:rangeControl()});
+}
+function weeklyPanel(){
+  const start=C.weekStart(selected),end=C.addDays(start,6),w=C.workoutWeek(state,selected);
+  const days=C.dateRange(start,end);
+  const count=days.map(d=>{const x=C.getDay(state,d);const has=Object.keys(x).length||w.items.some(a=>a.date===d)||state.transactions.some(a=>a.date===d);return '<button class="week-day '+(d===selected?'selected':'')+'" data-action="select-date" data-date="'+d+'" aria-label="'+esc(fmtDate(d)+(has?' recorded':' not recorded'))+'" aria-pressed="'+(d===selected)+'"><small>'+C.dateLabel(d,{weekday:'short'})+'</small><span class="'+(has?'done':'')+'">'+(has?icon('check',15):C.fromKey(d).getDate())+'</span></button>';}).join('');
+  const averageTo=selected<end?selected:end;
+  return panel('This week','<div class="week-days">'+count+'</div><div class="week-stats"><div><span>'+icon('steps',16)+' Avg. steps</span><strong>'+C.formatNum(C.metricAverage(state,'steps',start,averageTo))+'</strong></div><div><span>'+icon('sleep',16)+' Avg. sleep</span><strong>'+C.duration(C.metricAverage(state,'sleep',start,averageTo))+'</strong></div><div><span>'+icon('workout',16)+' Workout days</span><strong>'+w.days+' / '+state.goals.workouts+'</strong></div></div>',{icon:'calendar',className:'week-panel',action:button('Calendar','navigate','','text-btn','data-page="calendar"')});
+}
+function goalsList(compact=false){
+  const rows=C.goalRows(state,selected),shown=compact?rows.filter(x=>['steps','weight','workout','salary'].includes(x.key)):rows;
+  return '<div class="goal-list">'+shown.map(x=>{const format=v=>v==null?'—':x.unit==='money'?cash(v):C.formatNum(v,2)+x.unit;return '<div class="goal-row"><span class="goal-icon" style="--metric:'+metricColor[x.key]+'">'+icon(x.key,19)+'</span><div><div class="goal-label"><strong>'+esc(x.label)+'</strong><span>'+esc(format(x.current))+'</span></div>'+progress(x.progress,x.key==='expense'&&x.progress>100?'var(--danger)':metricColor[x.key])+'<div class="goal-target"><small>Target: '+esc(format(x.target))+'</small><small>'+(x.progress==null?'—':x.progress+'%')+'</small></div></div></div>';}).join('')+'</div>';
+}
+function goalsPanel(){return panel('Goals & progress',goalsList(true),{icon:'goals',className:'goals-panel',action:button('View all','navigate','','text-btn','data-page="goals"')});}
+function sleepPanel(){const start=C.addDays(selected,-6),vals=C.metricValues(state,'sleep',start,selected);return panel('Sleep overview','<div class="panel-value-row"><strong class="large-number">'+C.duration(C.metricAverage(state,'sleep',start,selected))+'</strong><span class="muted">7-day average</span></div>'+barChart(vals.map(x=>({...x,label:C.dateLabel(x.date,{weekday:'short'})})),metricColor.sleep,'hours',state.goals.sleep),{icon:'sleep',className:'sleep-panel'});}
+function workoutPanel(){const w=C.workoutWeek(state,selected);return panel('Workout & activity','<div class="workout-overview"><div><span>Sessions this week</span><strong>'+w.items.length+'</strong></div><div><span>Total duration</span><strong>'+w.items.reduce((a,x)=>a+x.minutes,0)+' min</strong></div><div><span>Current streak</span><strong>'+C.workoutStreak(state,selected)+' days</strong></div></div>'+progress(C.percent(w.days,state.goals.workouts),metricColor.workout)+'<p class="muted fine">'+w.days+' of '+state.goals.workouts+' target workout days this week.</p>',{icon:'workout',className:'workout-panel',action:iconBtn('Log workout','workout','plus')});}
+function dashboard(){
+  const theme=state.profile.theme;
+  if(theme==='calendar')return healthCards(true)+calendarLayout()+ '<div class="dashboard-grid calendar-bottom">'+trendsPanel()+salaryPanel()+goalsPanel()+'</div>'+quickActions();
+  const hero=theme==='analyst'?'<section class="analyst-hero"><div><h2>Life Analytics 2027</h2><p>Health · Fitness · Finance</p></div><div><span>Days recorded in '+selected.slice(0,4)+'</span><strong>'+Object.keys(state.days).filter(d=>d.slice(0,4)===selected.slice(0,4)&&d<=selected).length+'</strong></div><div><span>Annual net savings</span><strong>'+esc(cash(C.finance(state,selected.slice(0,4)+'-01-01',selected).savings))+'</strong></div></section>':'';
+  return hero+healthCards(theme==='analyst'||theme==='midnight')+'<div class="dashboard-grid layout-'+theme+'">'+glance()+expensePanel()+salaryPanel()+trendsPanel()+weeklyPanel()+goalsPanel()+workoutPanel()+sleepPanel()+'</div>'+quickActions();
+}
+function dateCalendar(){
+  const start=C.monthStart(selected),first=C.addDays(start,-C.fromKey(start).getDay());
+  const month=selected.slice(0,7);
+  const days=C.dateRange(first,C.addDays(first,Math.ceil((C.fromKey(start).getDay()+C.fromKey(C.monthEnd(selected)).getDate())/7)*7-1));
+  const records=days.map(d=>{
+    const e=C.getDay(state,d),w=state.workouts.some(x=>x.date===d),f=state.transactions.some(x=>x.date===d);
+    const dots=[...Object.keys(C.METRICS).filter(k=>e[k]!=null),...(w?['workout']:[]),...(f?['expense']:[])];
+    const outside=!d.startsWith(month);
+    return '<button class="calendar-day '+(outside?'outside':'')+' '+(d===selected?'selected':'')+' '+(d===today()?'today':'')+'" data-action="select-date" data-date="'+d+'" aria-pressed="'+(d===selected)+'" aria-label="'+esc(fmtDate(d)+', '+dots.length+' tracked categories')+'"><span>'+C.fromKey(d).getDate()+'</span><div class="calendar-dots">'+dots.map(k=>'<i style="background:'+metricColor[k]+'"></i>').join('')+'</div><small>'+(e.steps!=null?C.formatNum(e.steps)+' steps':dots.length?'Logged':'')+'</small></button>';
+  }).join('');
+  return '<div class="calendar-toolbar"><h3>'+esc(C.dateLabel(selected,{month:'long',year:'numeric'}))+'</h3><div>'+iconBtn('Previous month','month-prev','left')+iconBtn('Next month','month-next','right')+button('Today','today','','secondary')+'</div></div><div class="calendar-grid"><div class="week-header">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>'<span>'+x+'</span>').join('')+'</div><div class="month-grid">'+records+'</div></div><div class="calendar-legend">'+Object.entries(metricColor).filter(([k])=>k!=='salary').map(([k,c])=>'<span><i style="background:'+c+'"></i>'+esc(k[0].toUpperCase()+k.slice(1))+'</span>').join('')+'</div>';
+}
+function dayDetails(){
+  const d=current(),f=C.finance(state,selected,selected),w=C.inPeriod(state.workouts,selected,selected);
+  return '<div class="day-detail"><div class="detail-title"><h3>'+esc(fmtDate())+'</h3>'+iconBtn('Edit daily metrics','daily','edit')+'</div><div class="detail-list">'+Object.keys(C.METRICS).map(k=>'<div><span style="color:'+metricColor[k]+'">'+icon(k,19)+'</span><span>'+C.METRICS[k].label+'</span><strong>'+esc(textMetric(k,d[k]))+'</strong></div>').join('')+'<div><span style="color:'+metricColor.workout+'">'+icon('workout',19)+'</span><span>Workouts</span><strong>'+w.length+'</strong></div><div><span style="color:'+metricColor.expense+'">'+icon('expense',19)+'</span><span>Expenses</span><strong>'+esc(cash(f.spent))+'</strong></div><div><span style="color:'+metricColor.salary+'">'+icon('salary',19)+'</span><span>Income</span><strong>'+esc(cash(f.received))+'</strong></div></div><div class="notes-box"><div><strong>Notes</strong>'+iconBtn('Edit day notes','daily','edit','data-kind="notes"')+'</div><p>'+esc(d.notes||'No notes for this day.')+'</p></div></div>';
+}
+function calendarLayout(){return '<div class="calendar-layout">'+panel('Activity calendar','<div class="calendar-content">'+dateCalendar()+dayDetails()+'</div>',{icon:'calendar',className:'calendar-panel'})+'<div class="calendar-aside">'+expensePanel()+weeklyPanel()+'</div></div>';}
+function calendarPage(){return calendarLayout()+ '<div class="dashboard-grid">'+trendsPanel()+salaryPanel()+goalsPanel()+'</div>';}
+function tableWrap(headers,rows){return '<div class="table-scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';}
+function workoutTable(items){
+  if(!items.length)return empty('No workouts logged in this period.',button('Log workout','workout','plus','primary'));
+  return tableWrap(['Date','Workout','Duration','Calories','Notes','Actions'],items.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(w=>'<tr><td>'+esc(C.dateLabel(w.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(w.type)+'</strong></td><td>'+w.minutes+' min</td><td>'+ (w.calories==null?'—':C.formatNum(w.calories))+'</td><td class="wrap-cell">'+esc(w.notes||'—')+'</td><td class="table-actions">'+iconBtn('Edit workout','workout','edit','data-id="'+esc(w.id)+'"')+iconBtn('Delete workout','delete-workout','trash','data-id="'+esc(w.id)+'"')+'</td></tr>'));
+}
+function health(){
+  const start=C.periodStart(selected,period),d=current();
+  return healthCards()+'<div class="dashboard-grid health-grid">'+trendsPanel()+sleepPanel()+weeklyPanel()+workoutPanel()+'</div>'+
+  panel('Daily log · '+fmtDate(),'<div class="daily-summary">'+Object.entries(C.METRICS).map(([k,m])=>'<div><small>'+esc(m.label)+'</small><strong>'+esc(textMetric(k,d[k]))+'</strong></div>').join('')+'</div><div class="notes-box"><strong>Notes</strong><p>'+esc(d.notes||'No notes for this day.')+'</p></div>',{icon:'note',className:'full-panel',action:button('Edit day','daily','edit','secondary')})+
+  panel('Workout history',workoutTable(C.inPeriod(state.workouts,start,selected)),{icon:'workout',className:'full-panel',action:button('Log workout','workout','plus','primary')})+quickActions();
+}
+function transactionTable(items){
+  if(!items.length)return empty('No transactions recorded through this date.',button('Add expense','transaction','plus','primary','data-kind="expense"'));
+  return tableWrap(['Date','Category','Type','Amount','Note','Actions'],items.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>'<tr><td>'+esc(C.dateLabel(t.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(t.category)+'</strong></td><td><span class="type-pill '+t.type+'">'+esc(t.type)+'</span></td><td class="'+(t.type==='income'?'positive':'negative')+'"><strong>'+esc((t.type==='income'?'+':'−')+cash(t.amount))+'</strong></td><td class="wrap-cell">'+esc(t.note||'—')+'</td><td class="table-actions">'+iconBtn('Edit transaction','transaction','edit','data-id="'+esc(t.id)+'"')+iconBtn('Delete transaction','delete-transaction','trash','data-id="'+esc(t.id)+'"')+'</td></tr>'));
+}
+function financePage(){
+  const f=C.finance(state,C.monthStart(selected),selected),year=C.finance(state,selected.slice(0,4)+'-01-01',selected);
+  return '<div class="summary-grid">'+[['Income (MTD)',f.received,'salary'],['Expenses (MTD)',f.spent,'expense'],['Net cash flow (MTD)',f.savings,'finance'],['Net savings (YTD)',year.savings,'goals']].map(([label,v,k])=>'<div class="summary-card"><span>'+icon(k,20)+esc(label)+'</span><strong>'+esc(cash(v))+'</strong></div>').join('')+'</div><div class="dashboard-grid finance-grid">'+expensePanel()+salaryPanel()+panel('Monthly budget','<strong class="large-number">'+esc(cash(state.goals.budget-f.spent))+'</strong><p class="muted">'+(f.spent>state.goals.budget?'Over budget':'Budget remaining')+'</p>'+progress(C.percent(f.spent,state.goals.budget),f.spent>state.goals.budget?'var(--danger)':'var(--accent)')+'<div class="spacer-small"></div>'+button('Edit budget','edit-goals','edit','secondary'),{icon:'goals',className:'budget-panel'})+'</div>'+
+  panel('Transactions · '+C.dateLabel(selected,{month:'long',year:'numeric'}),'<p class="muted fine">Month-to-date through '+esc(fmtDate())+'.</p>'+transactionTable([...f.expenses,...f.income]),{icon:'finance',className:'full-panel',action:'<div class="button-group">'+button('Add expense','transaction','plus','secondary','data-kind="expense"')+button('Add income','transaction','plus','primary','data-kind="income"')+'</div>'});
+}
+function goalsPage(){return '<div class="dashboard-grid goals-grid">'+panel('Your targets',goalsList(false),{icon:'goals',action:button('Edit targets','edit-goals','edit','primary')})+panel('How progress is calculated','<div class="explanation"><p>Steps, sleep and water use the average of logged values in the last seven days.</p><p>Weight compares the latest recorded value with your earliest recorded baseline and target.</p><p>Workout goals count distinct workout days in the Monday–Sunday week.</p><p>Budget shows expenses through the selected date. Annual net savings is income minus expenses from January 1.</p><p>Targets are editable tracking preferences, not medical or financial recommendations.</p></div>',{icon:'info'})+'</div>';}
+function reportTable(start,end){
+ const rows=Object.keys(state.days).filter(d=>d>=start&&d<=end).sort().reverse().map(d=>{const day=state.days[d];return '<tr><td>'+esc(fmtDate(d))+'</td>'+Object.keys(C.METRICS).map(k=>'<td>'+esc(textMetric(k,day[k]))+'</td>').join('')+'<td class="wrap-cell">'+esc(day.notes||'—')+'</td><td>'+iconBtn('Edit record for '+fmtDate(d),'daily','edit','data-date="'+d+'"')+'</td></tr>';});
+ return rows.length?tableWrap(['Date','Steps','Weight','Sleep','Water','Notes','Actions'],rows):empty('No daily records in the selected period.');
+}
+function reportsPage(){
+ const start=C.periodStart(selected,period),f=C.finance(state,start,selected),w=C.inPeriod(state.workouts,start,selected);
+ const months=[];let m=C.monthStart(start);while(m<=selected){const a=m<start?start:m,b=C.monthEnd(m)>selected?selected:C.monthEnd(m),v=C.finance(state,a,b);months.push({label:C.dateLabel(m,{month:'short'}),income:v.received,expense:v.spent});m=C.addMonths(m,1);}
+ const bars=months.map(x=>({label:x.label,value:x.expense}));
+ return '<div class="report-range"><div><strong>'+esc(fmtDate(start))+' → '+esc(fmtDate())+'</strong><span class="muted"> · '+C.dateRange(start,selected).length+' days</span></div>'+rangeControl()+'</div><div class="summary-grid">'+[['Average steps',C.formatNum(C.metricAverage(state,'steps',start,selected)),'steps'],['Workouts',w.length,'workout'],['Income',cash(f.received),'salary'],['Net cash flow',cash(f.savings),'finance']].map(([l,v,k])=>'<div class="summary-card"><span>'+icon(k,20)+l+'</span><strong>'+esc(v)+'</strong></div>').join('')+'</div><div class="dashboard-grid reports-grid">'+trendsPanel()+panel('Expenses by month',barChart(bars,metricColor.expense,currency()),{icon:'expense'})+panel('Expense breakdown',donut(f.categories,f.spent,currency()),{icon:'finance'})+'</div>'+panel('Daily records',reportTable(start,selected),{icon:'list',className:'full-panel',action:button('Export all daily CSV','export-daily','download','secondary')})+panel('Workout records',workoutTable(w),{icon:'workout',className:'full-panel',action:button('Export all workouts CSV','export-workout','download','secondary')})+panel('Finance records',transactionTable([...f.expenses,...f.income]),{icon:'finance',className:'full-panel',action:button('Export all finance CSV','export-finance','download','secondary')});
+}
+function settingsPage(){
+ return '<div class="settings-grid">'+panel('Profile & appearance','<form id="profile-form" class="settings-form"><label>Display name<input name="name" maxlength="80" required value="'+esc(state.profile.name)+'"></label><label>Currency<select name="currency">'+C.CURRENCIES.map(x=>option(x,x,state.profile.currency)).join('')+'</select><small>Changes display currency only; amounts are not converted.</small></label><label>Dashboard style<select name="theme">'+Object.entries(themes).map(([k,v])=>option(k,v,state.profile.theme)).join('')+'</select></label><button class="btn primary" type="submit">'+icon('check',17)+'Save preferences</button></form>',{icon:'settings'})+
+ panel('Backup & export','<p class="muted">Download a full JSON backup, then restore it on another device or save it before clearing browser data.</p><div class="settings-actions">'+button('Export JSON backup','export-json','download','primary')+button('Import JSON backup','import-json','upload','secondary')+'<input id="import-file" type="file" accept=".json,application/json" hidden>'+button('Export daily metrics CSV','export-daily','download','secondary')+button('Export all finance CSV','export-finance','download','secondary')+button('Export all workouts CSV','export-workout','download','secondary')+'</div>',{icon:'shield'})+
+ panel('Local data','<div class="data-counts"><div><strong>'+Object.keys(state.days).length+'</strong><small>Days recorded</small></div><div><strong>'+state.workouts.length+'</strong><small>Workouts</small></div><div><strong>'+state.transactions.length+'</strong><small>Transactions</small></div></div><p class="muted">No server or sign-in is configured. Your records remain in this browser on this site origin; anyone using the same browser profile may be able to access them. Clearing site data deletes records.</p><div class="settings-actions">'+button('Clear all records','reset','trash','danger-btn')+button('Load sample records','load-demo','reset','secondary')+'</div>',{icon:'shield'})+
+ panel('Goals & targets','<p class="muted">Manage daily health targets, weekly workout frequency, monthly spending and annual net savings.</p>'+button('Edit targets','edit-goals','edit','primary'),{icon:'goals'})+'</div>';
+}
+function field(label,name,type,value,attrs='',help=''){return '<label>'+esc(label)+'<input type="'+type+'" name="'+name+'" value="'+esc(value??'')+'" '+attrs+'>'+(help?'<small>'+esc(help)+'</small>':'')+'</label>';}
+function inputDate(d){return field('Date','date','date',d,'required min="1900-01-01" max="2200-12-31"');}
+function textarea(label,name,value,max=500){return '<label>'+esc(label)+'<textarea name="'+name+'" maxlength="'+max+'" rows="3" placeholder="Optional">'+esc(value??'')+'</textarea></label>';}
+function modal(title,body,submitLabel='Save',submitFn=null,{wide=false, focus=''}={}){
+  modalFocus=document.activeElement;
+  dialog.className=wide?'wide':'';
+  dialog.innerHTML='<div class="dialog-header"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconBtn('Close dialog','close','close')+'</div><form id="modal-form"><div class="dialog-body">'+body+'<p class="form-error" role="alert" id="form-error"></p></div><div class="dialog-footer">'+button('Cancel','close','','secondary')+'<button type="submit" class="btn primary">'+esc(submitLabel)+'</button></div></form>';
+  dialog.querySelector('form').addEventListener('submit',e=>{e.preventDefault();try{const result=submitFn?.(new FormData(e.target));if(result!==false)closeModal();}catch(err){dialog.querySelector('#form-error').textContent=err.message;}});
+  if(!dialog.open)dialog.showModal();
+  if(focus)dialog.querySelector('[name="'+focus+'"]')?.focus();
+}
+function closeModal(){if(dialog.open)dialog.close();}
+dialog.addEventListener('close',()=>{if(modalFocus?.isConnected)modalFocus.focus();else app.querySelector('[data-action="daily"]')?.focus();modalFocus=null;});
+dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});
+function readNumber(form,k){const raw=String(form.get(k)??'').trim();if(!raw)return null;const n=Number(raw);if(!Number.isFinite(n))throw Error('Enter a valid number.');return n;}
+function dailyModal(kind='',date=selected){
+  const d=C.getDay(state,date);
+  modal('Log daily metrics','<p class="muted">Edit the selected day. Leave a metric blank to mark it as not logged.</p>'+inputDate(date)+'<div class="form-grid">'+Object.entries(C.METRICS).map(([k,m])=>field(m.label+' ('+m.unit+')',k,'number',d[k],'min="'+m.min+'" max="'+m.max+'" step="'+m.step+'"',k==='sleep'?'Decimal hours: 7.5 = 7 h 30 m.':'')).join('')+'</div>'+textarea('Notes','notes',d.notes,2000),'Save daily log',form=>{
+    const date=String(form.get('date'));if(!C.validDate(date))throw Error('Choose a valid date.');
+    const record={};for(const k of Object.keys(C.METRICS)){const v=readNumber(form,k);if(v!==null)record[k]=v;}
+    const notes=String(form.get('notes')??'').trim();if(notes)record.notes=notes;
+    selected=date;return mutate(s=>{if(Object.keys(record).length)s.days[date]=record;else delete s.days[date];},'Daily log saved.');
+  },{wide:true,focus:kind});
+  // A changed date loads that day's data, avoiding accidental copies or replacement.
+  const dateInput=dialog.querySelector('[name="date"]');
+  dateInput.addEventListener('change',()=>{if(C.validDate(dateInput.value)){const entry=C.getDay(state,dateInput.value);for(const k of Object.keys(C.METRICS))dialog.querySelector('[name="'+k+'"]').value=entry[k]??'';dialog.querySelector('[name="notes"]').value=entry.notes??'';}});
+}
+function workoutModal(id=''){
+  const existing=state.workouts.find(w=>w.id===id);
+  const w=existing??{date:selected,type:'Chest',minutes:45,calories:null,notes:''};
+  modal(existing?'Edit workout':'Log workout',inputDate(w.date)+'<label>Workout type<select name="type">'+C.WORKOUTS.map(k=>option(k,k,w.type)).join('')+'</select></label><div class="form-grid">'+field('Duration (minutes)','minutes','number',w.minutes,'required min="1" max="1440" step="1"')+field('Calories (optional)','calories','number',w.calories,'min="0" max="100000" step="1"')+'</div>'+textarea('Notes (exercises, sets, reps)','notes',w.notes),'Save workout',form=>{
+    const record={id:existing?.id??C.uid(),date:String(form.get('date')),type:String(form.get('type')),minutes:readNumber(form,'minutes'),calories:readNumber(form,'calories'),notes:String(form.get('notes')??'').trim()};
+    if(!C.validDate(record.date))throw Error('Choose a valid date.');
+    selected=record.date;return mutate(s=>{s.workouts=s.workouts.filter(x=>x.id!==record.id);s.workouts.push(record);},existing?'Workout updated.':'Workout logged.');
+  },{focus:'type'});
+}
+function transactionModal(type='expense',id=''){
+  const existing=state.transactions.find(t=>t.id===id);
+  const t=existing??{date:selected,type:type==='income'?'income':'expense',category:type==='income'?'Salary':'Groceries',amount:null,note:''};
+  const opts=(type,selected)=> (type==='income'?C.INCOME_CATEGORIES:C.CATEGORIES).map(x=>option(x,x,selected)).join('');
+  modal(existing?'Edit transaction':t.type==='income'?'Add income':'Add expense',inputDate(t.date)+'<div class="form-grid"><label>Transaction type<select name="type">'+option('expense','Expense',t.type)+option('income','Income',t.type)+'</select></label><label>Category<select name="category">'+opts(t.type,t.category)+'</select></label></div>'+field('Amount ('+currency()+')','amount','number',t.amount,'required min="0.01" max="1000000000" step="0.01"')+textarea('Note','note',t.note),'Save transaction',form=>{
+    const record={id:existing?.id??C.uid(),date:String(form.get('date')),type:String(form.get('type')),category:String(form.get('category')),amount:readNumber(form,'amount'),note:String(form.get('note')??'').trim()};
+    if(!C.validDate(record.date))throw Error('Choose a valid date.');
+    selected=record.date;return mutate(s=>{s.transactions=s.transactions.filter(x=>x.id!==record.id);s.transactions.push(record);},existing?'Transaction updated.':'Transaction added.');
+  },{focus:'amount'});
+  dialog.querySelector('[name="type"]').addEventListener('change',e=>dialog.querySelector('[name="category"]').innerHTML=opts(e.target.value,e.target.value==='income'?'Salary':'Groceries'));
+}
+function goalModal(){
+  const labels={steps:'Daily steps',weight:'Target weight (kg)',sleep:'Daily sleep (hours)',water:'Daily water (L)',workouts:'Workout days per week',budget:'Monthly expense budget ('+currency()+')',savings:'Annual net savings target ('+currency()+')'};
+  modal('Edit goals & targets','<p class="muted">Set personal tracking targets. These are not health or financial recommendations.</p><div class="form-grid">'+Object.entries(C.GOAL_LIMITS).map(([k,[min,max]])=>field(labels[k],k,'number',state.goals[k],'required min="'+min+'" max="'+max+'" step="'+(['steps','workouts'].includes(k)?1:.01)+'"')).join('')+'</div>','Save targets',form=>mutate(s=>{for(const k of Object.keys(C.GOAL_LIMITS))s.goals[k]=readNumber(form,k);},'Goals updated.'),{wide:true});
+}
+function confirmModal(title,description,label,fn){modal(title,'<p>'+esc(description)+'</p>',label,fn);}
+function switchPage(p){if(!pageNames[p])return;page=p;mobileNav=false;render();window.scrollTo({top:0,behavior:'instant'});}
+function setDate(d){if(C.validDate(d)){selected=d;render();}else {render();notify('Date is outside the supported range.',true);}}
+function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('Export prepared.');}
+function exportJSON(){download('life-analytics-backup-'+today()+'.json',JSON.stringify(state,null,2),'application/json');}
+function action(e){
+  const el=e.target.closest('[data-action]');if(!el)return;
+  const a=el.dataset.action;
+  switch(a){
+    case 'navigate':switchPage(el.dataset.page);break;
+    case 'toggle-nav':mobileNav=!mobileNav;render();break;
+    case 'date-prev':setDate(C.addDays(selected,-1));break;
+    case 'date-next':setDate(C.addDays(selected,1));break;
+    case 'today':setDate(today());break;
+    case 'select-date':setDate(el.dataset.date);break;
+    case 'month-prev':setDate(C.addMonths(selected,-1));break;
+    case 'month-next':setDate(C.addMonths(selected,1));break;
+    case 'period':if(C.PERIODS.includes(el.dataset.period)){period=el.dataset.period;render();}break;
+    case 'metric':if(Object.hasOwn(C.METRICS,el.dataset.metric)){chartMetric=el.dataset.metric;render();}break;
+    case 'daily':dailyModal(el.dataset.kind,el.dataset.date??selected);break;
+    case 'workout':workoutModal(el.dataset.id);break;
+    case 'transaction':transactionModal(el.dataset.kind,el.dataset.id);break;
+    case 'edit-goals':goalModal();break;
+    case 'close':closeModal();break;
+    case 'delete-workout':confirmModal('Delete workout?','This workout will be removed permanently unless you restore a previous backup.','Delete workout',()=>mutate(s=>{s.workouts=s.workouts.filter(x=>x.id!==el.dataset.id);},'Workout deleted.'));break;
+    case 'delete-transaction':confirmModal('Delete transaction?','This transaction will be removed permanently unless you restore a previous backup.','Delete transaction',()=>mutate(s=>{s.transactions=s.transactions.filter(x=>x.id!==el.dataset.id);},'Transaction deleted.'));break;
+    case 'start-real':confirmModal('Start your real dashboard?','All sample records, including any records added in demo mode, will be removed. Your style and targets stay the same.','Start tracking',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'Ready to track.'));break;
+    case 'reset':confirmModal('Clear all records?','This permanently removes every daily log, workout and transaction in this browser. Export a backup first if you want to retain them.','Clear records',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'All records cleared.'));break;
+    case 'load-demo':confirmModal('Replace with sample records?','Your current records will be replaced by illustrative demo data. Export a backup first if needed.','Load sample data',()=>replace({...C.demoState(selected),profile:{...state.profile},goals:{...state.goals}},'Sample records loaded.'));break;
+    case 'export-json':exportJSON();break;
+    case 'export-daily':download('life-analytics-daily.csv',C.dailyCSV(state),'text/csv;charset=utf-8');break;
+    case 'export-finance':download('life-analytics-finance.csv',C.financeCSV(state),'text/csv;charset=utf-8');break;
+    case 'export-workout':download('life-analytics-workouts.csv',C.workoutCSV(state),'text/csv;charset=utf-8');break;
+    case 'import-json':app.querySelector('#import-file')?.click();break;
+  }
+}
+app.addEventListener('click',action);dialog.addEventListener('click',action);
+app.addEventListener('change',async e=>{
+  const el=e.target;
+  if(el.id==='theme-select')mutate(s=>{s.profile.theme=el.value;},'Style updated.');
+  if(el.id==='selected-date')setDate(el.value);
+  if(el.id==='import-file'&&el.files?.[0]){
+    try{
+      const file=el.files[0];if(file.size>25*1024*1024)throw Error('Backup is too large (maximum 25 MB).');
+      const imported=C.validateState(JSON.parse(await file.text()));
+      el.value='';
+      confirmModal('Restore backup?','This replaces all current local records and preferences with the selected backup.','Restore backup',()=>replace(imported,'Backup restored.'));
+    }catch(err){el.value='';notify('Import failed: '+err.message,true);}
+  }
+});
+app.addEventListener('submit',e=>{
+  if(e.target.id!=='profile-form')return;e.preventDefault();
+  const form=new FormData(e.target),name=String(form.get('name')??'').trim();
+  if(!name){notify('Enter a display name.',true);return;}
+  mutate(s=>{s.profile={name,currency:String(form.get('currency')),theme:String(form.get('theme'))};},'Preferences saved.');
+});
+window.addEventListener('storage',e=>{
+ if(e.key===C.KEY){try{state=e.newValue?C.validateState(JSON.parse(e.newValue)):C.blankState();storageWarning='';storageLocked=false;render();notify('Records updated in another tab.');}catch{storageWarning='Another tab contains invalid data. Export your current backup before closing.';render();}}
+});
+render();
