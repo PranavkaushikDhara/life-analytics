@@ -1,19 +1,15 @@
-# Life Analytics 2027 Cloud v2 — test report
+# Life Analytics 2027 v3.0 — QA report
 
-## Automated checks
-- `npm test`: 40 tests covering original dashboard calculations and validation, backend authentication/security/SQL persistence, and simulated frontend cloud state.
-- Real Chromium browser: mock Google identity provider, embedded PostgreSQL; sign-in, health entry, reload persistence, same-account access across two browser contexts, account isolation, stale-write conflict detection and recovery, all six themes across all seven pages on desktop (1440px) and phone (390px), JSON backup, sign-out and signed-out reload. Layout checks include page overflow and clipped glance values. The test does not use genuine Google OAuth or a hosted Neon database.
-- Build: static output in dist plus Vercel API handlers at root api/.
+Automated tests:
+- 44 tests covering the original dashboard, Google authentication, embedded PostgreSQL persistence, version conflict handling, Plaid environment validation, AES-GCM token encryption/tamper prevention, classification (income, refunds, pending, transfers, electricity, rent, Wi-Fi, groceries), atomic cursor pagination and mutation retry, account isolation, single-use flow, duplicate institution cleanup, category corrections and merchant rules, splits, protected scheduled sync, reconnect, disconnect, and HTTP authorization/origin enforcement.
+- Real Chromium browser suite with a mocked Google sign-in and mocked Plaid SDK / provider, connected through actual server endpoints and embedded PostgreSQL: connect, verify salary/expense/net totals and transfer exclusion, split transaction, reload, verify another browser for the same account, verify isolation with a different account, disconnect, all six themes and seven pages at desktop and mobile widths, JSON download and sign-out. 
+- Existing Google/Neon functionality is not replaced. Additive database migration tested against real embedded PostgreSQL, not production Neon.
 
-## Required production acceptance checks
-1. Confirm the Neon schema is initialized; all four la_* tables exist.
-2. Open the configured stable Vercel HTTPS URL; Google sign-in should complete without a redirect mismatch.
-3. Try an allowed Google account, then an account that is not approved; confirm the latter is denied.
-4. Log daily steps, weight, sleep and water, a workout, one expense and one salary payment; reload and verify the saved entries. Verify access from another signed-in device.
-5. Test a simultaneous update from two devices; the stale write should be rejected and reload should fetch the latest state.
-6. Confirm sign-out; API access must require a new session.
-7. If migrating v1 records, make a JSON backup first and verify counts after import.
+Limitations:
+- Real Plaid production/sandbox credentials, institution OAuth/consent and live Neon/Vercel runtime were not available; these are required for production acceptance testing.
+- Browser UI mock tests do not verify external institution OAuth redirects or Plaid iframe rendering. Plaid Link uses the official web SDK and the specified redirect resume flow.
+- Vercel GitHub access failed certificate verification; no repo changes were pushed. Package is based on the previously delivered v2 project. Review any custom changes before applying.
+- Daily sync is periodic (not immediate), uses legacy Vercel Cron configuration and requires CRON_SECRET. Plaid posting delays and Vercel runtime/plan limits apply.
+- Category accuracy is heuristic; manual matches are flagged, not silently suppressed. Non-profile currencies and sandbox/demo imports do not affect real totals.
 
-Actual Google OAuth, a hosted Neon connection, the Vercel production runtime and deployment have not been verified because live credentials and a configured project were unavailable. The package does not include any customer credentials or live data. 
-
-- Local HTTP smoke test: frontend and JS returned 200; missing config APIs returned 503; direct server source, DB schema and .env requests returned 404.
+Local HTTP smoke test: frontend and bundled JS returned 200; unconfigured APIs returned 503; requests for server/Plaid source, database migration and .env returned 404. External Link SDK loading with a genuine Plaid account is still a production acceptance step.

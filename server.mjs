@@ -7,10 +7,10 @@ const root=resolve('dist');
 const port=Number(process.env.PORT||5173);
 const mimes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json'};
 const routes={
- '/api/auth/login':{GET:'login'},'/api/auth/callback':{GET:'callback'},'/api/auth/logout':{POST:'logout'},'/api/dashboard':{GET:'dashboardGet',PUT:'dashboardPut'}
+ '/api/auth/login':{GET:'login'},'/api/auth/callback':{GET:'callback'},'/api/auth/logout':{POST:'logout'},'/api/dashboard':{GET:'dashboardGet',PUT:'dashboardPut'},'/api/bank':{GET:'bankGet',POST:'bankPost'},'/api/bank-sync':{GET:'bankCron'}
 };
 const SECURITY={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Cache-Control':'no-store',
-'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"};
+'Content-Security-Policy':"default-src 'self'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js; frame-src https://cdn.plaid.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.plaid.com; font-src 'self' https://cdn.plaid.com; connect-src 'self' https://cdn.plaid.com https://production.plaid.com https://sandbox.plaid.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"};
 http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://'+req.headers.host);

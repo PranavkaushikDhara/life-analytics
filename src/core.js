@@ -134,7 +134,7 @@ export function goalRows(s,d){
     {key:'salary',label:'Annual net savings',current:year.savings,target:g.savings,unit:'money'}
   ].map(x=>({...x,progress:x.progress??(x.current==null?null:percent(x.current,x.target))}));
 }
-export function csvEscape(v){let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
+export function csvEscape(v){let s=String(v??'');if(typeof v!=='number'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
 export function dailyCSV(s){const rows=[['Date','Steps','Weight (kg)','Sleep (hours)','Water (L)','Notes']];for(const d of Object.keys(s.days).sort()){const x=s.days[d];rows.push([d,x.steps,x.weight,x.sleep,x.water,x.notes]);}return rows.map(r=>r.map(csvEscape).join(',')).join('\r\n');}
 export function financeCSV(s){return [['Date','Type','Category','Amount','Currency','Note'],...s.transactions.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(t=>[t.date,t.type,t.category,t.amount,s.profile.currency,t.note])].map(r=>r.map(csvEscape).join(',')).join('\r\n');}
 export function workoutCSV(s){return [['Date','Workout','Duration (min)','Calories','Notes'],...s.workouts.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(w=>[w.date,w.type,w.minutes,w.calories,w.notes])].map(r=>r.map(csvEscape).join(',')).join('\r\n');}

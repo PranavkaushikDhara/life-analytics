@@ -72,11 +72,12 @@ export function trendChart(data,key,color=metricColor[key],target=null){
 export function barChart(data,color=metricColor.steps,unit='',target=null){
   const vals=data.map(x=>x.value).filter(x=>x!=null);if(!vals.length)return empty('No records in this period.');
   const max=Math.max(1,...vals,target??0);
-  return '<div class="bar-chart" role="img" aria-label="Bar chart, '+vals.length+' recorded values">'+data.map(d=>'<div class="bar-col"><div class="bar-track" title="'+esc(d.label+': '+(d.value==null?'Not logged':formatNum(d.value,2)+' '+unit))+'">'+(d.value==null?'<span class="bar-missing">—</span>':'<div class="bar-value" style="height:'+Math.max(d.value?3:0,d.value/max*100)+'%;--bar:'+color+'"></div>')+'</div><small>'+esc(d.label)+'</small></div>').join('')+'</div>';
+  return '<div class="bar-chart" role="img" aria-label="Bar chart, '+vals.length+' recorded values">'+data.map(d=>'<div class="bar-col"><div class="bar-track" title="'+esc(d.label+': '+(d.value==null?'Not logged':formatNum(d.value,2)+' '+unit))+'">'+(d.value==null?'<span class="bar-missing">—</span>':d.value<0?'<span class="bar-missing">'+esc(formatNum(d.value,2))+'</span>':'<div class="bar-value" style="height:'+Math.max(d.value?3:0,d.value/max*100)+'%;--bar:'+color+'"></div>')+'</div><small>'+esc(d.label)+'</small></div>').join('')+'</div>';
 }
 export function donut(categories,amount,currency){
-  if(!amount)return empty('No expenses recorded for this period.');
+  const positiveTotal=categories.reduce((total,c)=>total+Math.max(0,c.amount),0);
+  if(!positiveTotal)return empty(amount<0?'Net refunds: '+money(-amount,currency):'No expenses with a positive net amount for this period.');
   let p=0;
-  const stops=categories.map((c,i)=>{let start=p;p+=c.amount/amount*100;return pieColors[i%pieColors.length]+' '+start+'% '+p+'%';}).join(',');
-  return '<div class="donut-layout"><div class="donut" style="background:conic-gradient('+stops+')"><div><strong>'+esc(money(amount,currency))+'</strong><small>Total expenses</small></div></div><div class="legend">'+categories.map((c,i)=>'<div class="legend-row"><i style="background:'+pieColors[i%pieColors.length]+'"></i><span>'+esc(c.category)+'</span><strong>'+esc(money(c.amount,currency))+'</strong><small>'+percent(c.amount,amount)+'%</small></div>').join('')+'</div></div>';
+  const stops=categories.map((c,i)=>{let start=p;p+=c.amount/positiveTotal*100;return pieColors[i%pieColors.length]+' '+start+'% '+p+'%';}).join(',');
+  return '<div class="donut-layout"><div class="donut" style="background:conic-gradient('+stops+')"><div><strong>'+esc(money(amount,currency))+'</strong><small>Net expenses</small></div></div><div class="legend">'+categories.map((c,i)=>'<div class="legend-row"><i style="background:'+pieColors[i%pieColors.length]+'"></i><span>'+esc(c.category)+'</span><strong>'+esc(money(c.amount,currency))+'</strong><small>'+percent(c.amount,positiveTotal)+'%</small></div>').join('')+'</div></div>';
 }

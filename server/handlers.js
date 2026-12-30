@@ -115,6 +115,6 @@ export function createHandlers({config,repository,google,now=()=>Date.now(),make
       return json({state:next,...saved});
     }catch{return genericError();}
   }
-  return {login,callback,logout,dashboardGet,dashboardPut};
+  return {login,callback,logout,dashboardGet,dashboardPut,authenticate};
 }
 export function configResponse(){return json({error:'not_configured',message:'Cloud authentication or storage is not configured. Complete the setup instructions.'},503);}

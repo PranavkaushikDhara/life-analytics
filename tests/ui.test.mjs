@@ -27,6 +27,7 @@ async function harness({cloud=blankState(),authenticated=true,legacy=null,failLo
   const fetch=async(path,opts={})=>{
     const method=opts.method??'GET';
     if(path==='/api/auth/logout'){signedIn=false;return new Response('{}',{status:200});}
+    if(path==='/api/bank')return Response.json({configured:false,connections:[],transactions:[]});
     assert.equal(path,'/api/dashboard');assert.equal(opts.credentials,'same-origin');
     if(!signedIn)return new Response('{}',{status:401});
     if(method==='GET'){

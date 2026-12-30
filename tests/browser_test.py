@@ -27,6 +27,8 @@ try:
         browser=p.chromium.launch(**launch)
         c1=browser.new_context(viewport={'width':1440,'height':1000},accept_downloads=True)
         a=c1.new_page(); errors=[]
+        # Test-only Link SDK mock. No real bank or Google credentials are contacted.
+        a.route('https://cdn.plaid.com/link/v2/stable/link-initialize.js',lambda route: route.fulfill(status=200,content_type='application/javascript',body="window.Plaid={create(opts){return {open(){setTimeout(()=>opts.onSuccess('qa-public-token'),5)},destroy(){}}}};"))
         a.on('pageerror',lambda e:errors.append(str(e)))
         def login(page,name='One'):
             page.goto(url)
@@ -68,6 +70,30 @@ try:
         b.get_by_role('button',name='Reload cloud records').first.click();expect(b.locator('.metric-steps')).to_contain_text('13,000')
         c3=browser.new_context(viewport={'width':1440,'height':1000})
         other=c3.new_page();login(other,'Two');expect(other.locator('.metric-steps')).to_contain_text('Not logged')
+        # Link a mocked bank; imported transactions affect totals, transfers do not.
+        nav(a,'finance')
+        a.get_by_role('button',name='Connect bank',exact=True).click()
+        expect(a.get_by_text('QA Bank',exact=True).first).to_be_visible(timeout=15000)
+        expect(a.get_by_text('QA Grocery',exact=True).first).to_be_visible()
+        expect(a.locator('.summary-grid')).to_contain_text('$2,235')
+        # Edit category, split, and verify what remains after refresh.
+        imported=a.locator('.bank-panel').filter(has_text='Imported bank transactions')
+        row=imported.locator('tr').filter(has_text='QA Grocery')
+        row.get_by_role('button',name='Categorize').click()
+        a.locator('#dialog [name="classification"]').select_option('split')
+        a.locator('#dialog [name="amount1"]').fill('40')
+        a.locator('#dialog [name="amount2"]').fill('25')
+        a.locator('#dialog [name="cat2"]').select_option('Luxury')
+        a.locator('#dialog button[type="submit"]').click()
+        expect(a.locator('#dialog')).not_to_be_visible()
+        expect(imported.locator('tr').filter(has_text='QA Grocery')).to_contain_text('Split')
+        a.reload();expect(a.locator('.metric-steps')).to_contain_text('13,000');nav(a,'finance')
+        expect(a.locator('.summary-grid')).to_contain_text('$2,235')
+        b.reload();expect(b.locator('.metric-steps')).to_contain_text('13,000');nav(b,'finance');expect(b.get_by_text('QA Bank',exact=True).first).to_be_visible()
+        nav(other,'finance');expect(other.get_by_text('No institutions connected yet.')).to_be_visible()
+        a.screenshot(path=OUT/'bank-finance-desktop.png',full_page=True)
+        a.set_viewport_size({'width':390,'height':844});check_layout(a,'bank finance mobile');assert a.locator('.bank-record-table .table-scroll').evaluate('(el)=>el.scrollWidth<=el.clientWidth+2');a.screenshot(path=OUT/'bank-finance-mobile.png',full_page=True)
+        a.set_viewport_size({'width':1440,'height':1000})
         # Exercise the dashboard styles and pages on two screen sizes.
         for viewport in [{'width':1440,'height':1000},{'width':390,'height':844}]:
             a.set_viewport_size(viewport)
@@ -77,6 +103,10 @@ try:
                     nav(a,section);check_layout(a,f'{theme}/{section}/{viewport["width"]}')
                     if section=='dashboard': a.screenshot(path=OUT/f'{theme}-{viewport["width"]}.png',full_page=True)
         a.set_viewport_size({'width':1440,'height':1000})
+        nav(a,'finance')
+        a.get_by_role('button',name='Disconnect',exact=True).click()
+        a.locator('#dialog').get_by_role('button',name='Disconnect',exact=True).click()
+        expect(a.get_by_text('No institutions connected yet.')).to_be_visible()
         nav(a,'settings')
         with a.expect_download() as event: a.get_by_role('button',name='Export JSON backup').click()
         assert event.value.suggested_filename.endswith('.json')
@@ -85,7 +115,7 @@ try:
         a.reload();expect(a.get_by_role('link',name='Continue with Google')).to_be_visible()
         assert not errors,errors
         browser.close()
-        print('PASS: real Chromium; mock OAuth, cloud persistence, account isolation, conflict handling, 6 themes, 7 pages, desktop/mobile and sign-out.')
+        print('PASS: real Chromium; mock OAuth, cloud persistence, account isolation, conflict handling, Plaid mocked Link and bank sync, split, shared account, disconnect, 6 themes, 7 pages, desktop/mobile and sign-out.')
 finally:
     proc.terminate()
     try: proc.wait(timeout=6)

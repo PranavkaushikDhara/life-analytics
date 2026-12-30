@@ -80,3 +80,18 @@ dialog{background:var(--surface);color:var(--text);width:min(460px,calc(100vw - 
 
 /* Preserve readable metric values even at compact panel widths. */
 .glance-list{min-width:0}.glance-list>div{gap:5px}.glance-list strong{min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:right}.glance-list span{min-width:0;overflow-wrap:anywhere}
+/* Private bank workspace */
+.bank-panel{margin-bottom:14px}.bank-panel .muted{line-height:1.6;margin:0 0 12px}.bank-connections{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin:10px 0 16px}.bank-connection{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:15px;min-width:0}.bank-connection-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.bank-connection-head strong,.bank-connection-head small{display:block;overflow-wrap:anywhere}.bank-connection-head small,.bank-source{font-size:11px;color:var(--muted);margin-top:5px;display:block}.bank-status{display:inline-block;background:color-mix(in srgb,var(--success,#22a06b) 13%,var(--surface));color:var(--text);border:1px solid var(--border);border-radius:20px;padding:4px 8px;white-space:nowrap;font-size:10px}.bank-status.attention{background:color-mix(in srgb,#e49d39 19%,var(--surface));color:var(--text)}.bank-account-list{display:grid;gap:8px;margin:14px 0}.bank-account-list>div{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px}.bank-account-list span{min-width:0;overflow-wrap:anywhere}.bank-account-list small{margin-left:auto;color:var(--muted);font-size:11px}.bank-alert{background:color-mix(in srgb,#d98f31 15%,var(--surface));border:1px solid color-mix(in srgb,#d98f31 40%,var(--border));border-radius:9px;padding:9px 12px;margin:8px 0 12px;font-size:12px;overflow-wrap:anywhere}.bank-filter,.bank-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.bank-pager{justify-content:space-between;color:var(--muted);font-size:12px}.bank-panel .button-group{flex-wrap:wrap}.bank-check{display:flex!important;align-items:flex-start;gap:8px!important;font-size:12px!important}.bank-check input{width:auto!important;margin-top:2px}.bank-panel button:disabled{opacity:.5;cursor:not-allowed}.bank-panel td small{max-width:240px}.bank-panel .table-scroll{max-height:680px;overflow:auto}
+@media(max-width:680px){
+  .bank-record-table .table-scroll{max-height:none;overflow:visible}
+  .bank-record-table table,.bank-record-table tbody{display:block;width:100%;min-width:0}
+  .bank-record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .bank-record-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 9px;padding:12px 0;border-bottom:1px solid var(--border)}
+  .bank-record-table td{padding:3px 0!important;border:0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .bank-record-table td:nth-child(2){grid-row:1;grid-column:1;line-height:1.4}
+  .bank-record-table td:nth-child(4){grid-row:1;grid-column:2;text-align:right}
+  .bank-record-table td:nth-child(1){grid-row:2;grid-column:1;color:var(--muted)}
+  .bank-record-table td:nth-child(3){grid-row:3;grid-column:1}
+  .bank-record-table td:nth-child(5){grid-row:2 / span 2;grid-column:2;align-self:center;text-align:right}
+  .bank-record-table .bank-source{max-width:none}
+}

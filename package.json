@@ -1,9 +1,9 @@
 {
   "name": "life-analytics-2027",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Google-authenticated personal health and finance dashboard with Neon Postgres",
+  "description": "Life Analytics with Google authentication, Neon Postgres and Plaid bank sync",
   "scripts": {
     "dev": "npm run build && node --env-file-if-exists=.env.local server.mjs",
     "start": "node --env-file-if-exists=.env.local server.mjs",

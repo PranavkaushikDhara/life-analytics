@@ -6,13 +6,133 @@ const nav=[['dashboard','dashboard','Overview'],['health','health','Health & fit
 const pageNames=Object.fromEntries(nav.map(([k,,n])=>[k,n]));
 let state=null, account=null, revision=null, updatedAt=null, storageWarning='', syncBusy=false, conflict=false, pendingDraft=null;
 let page='dashboard', selected=C.dateKey(), period='7D', chartMetric='steps', mobileNav=false, modalFocus=null, toastTimer;
+const bankEmpty=()=>({configured:false,connections:[],transactions:[]});
+let bank=bankEmpty(),bankWarning='',bankBusy=false,bankFilter='all',bankPage=0,linkHandler=null;
+const LINK_STORAGE='la-plaid-link-v3';
+function clearBank(){bank=bankEmpty();bankWarning='';bankBusy=false;bankPage=0;bankFilter='all';try{linkHandler?.destroy();linkHandler=null;sessionStorage.removeItem(LINK_STORAGE);}catch{}}
+function financialState(){
+  if(!state||state.demo||bank.environment==='sandbox')return state;
+  const transactions=bank.transactions.filter(t=>!t.pending&&t.type!=='exclude'&&t.currency===state.profile.currency).flatMap(t=>{
+    const base={...t,id:'bank:'+t.itemId+':'+t.id,bankId:t.id,bankItem:t.itemId,note:t.merchant||t.name};
+    if(t.parts)return t.parts.map((p,i)=>({...base,id:base.id+':'+i,category:p.category,amount:p.amount}));
+    return [{...base,amount:t.type==='expense'?t.amount:Math.abs(t.amount)}];
+  });
+  return {...state,transactions:[...state.transactions,...transactions]};
+}
+async function bankRequest(action,fields={}){
+  const opts={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
+  if(action){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify({action,...fields});}
+  const r=await fetch('/api/bank',opts);let data;try{data=await r.json();}catch{throw Error('Bank API did not return a valid response.');}
+  if(!r.ok)throw Error(data.message||'Bank request failed. Try again.');
+  return data;
+}
+async function refreshBanks(){
+  try{bank=await bankRequest();bankWarning='';}
+  catch(e){bankWarning=e.message||'Bank data unavailable.';}
+}
+async function bankAction(name,fields={},message='Bank records updated.'){
+  if(bankBusy)return false;
+  bankBusy=true;render();
+  try{
+    const next=await bankRequest(name,fields);
+    bank=next;bankWarning='';bankPage=0;
+    const failures=next.results?.filter(x=>!x.ok)||[];
+    if(failures.length)bankWarning='Some connections could not sync. Check the connection status and reconnect if necessary.';
+    notify(failures.length?'Some bank connections need attention.':message,Boolean(failures.length));return true;
+  }catch(e){bankWarning=e.message;notify(e.message,true);if(dialog.open)dialog.querySelector('#form-error').textContent=e.message;return false;}
+  finally{bankBusy=false;render();}
+}
+let plaidScript;
+function getPlaid(){
+  if(window.Plaid)return Promise.resolve(window.Plaid);
+  if(!plaidScript)plaidScript=new Promise((resolve,reject)=>{
+    const s=document.createElement('script');s.src='https://cdn.plaid.com/link/v2/stable/link-initialize.js';s.async=true;
+    s.onload=()=>window.Plaid?resolve(window.Plaid):reject(Error('Plaid Link could not initialize.'));
+    s.onerror=()=>reject(Error('Plaid Link could not load. Check your connection or content blocker.'));
+    document.head.append(s);
+  }).catch(e=>{plaidScript=null;throw e;});
+  return plaidScript;
+}
+function savedLink(){try{return JSON.parse(sessionStorage.getItem(LINK_STORAGE)||'null');}catch{return null;}}
+function removeLink(){try{sessionStorage.removeItem(LINK_STORAGE);}catch{}}
+async function openBankLink(itemId='',resume=null){
+  if(bankBusy||!bank.configured)return;
+  bankBusy=true;render();
+  try{
+    const flow=resume||await bankRequest('link',itemId?{itemId}:{});
+    // Link token is short-lived. Neither access tokens nor API secrets ever reach the browser.
+    if(!resume)try{sessionStorage.setItem(LINK_STORAGE,JSON.stringify({...flow,email:account.email}));}catch{}
+    const Plaid=await getPlaid();
+    const options={token:flow.linkToken,onSuccess:async(publicToken)=>{
+      removeLink();if(new URLSearchParams(window.location.search).has('oauth_state_id'))window.history.replaceState(null,'','/');bankBusy=false;linkHandler?.destroy();linkHandler=null;
+      await bankAction(flow.mode==='reconnect'?'reconnect':'exchange',{flow:flow.flow,...(flow.mode==='reconnect'?{}:{publicToken})},flow.mode==='reconnect'?'Bank reconnected.':'Bank connected. Transactions may take time to arrive.');
+    },onExit:()=>{removeLink();if(new URLSearchParams(window.location.search).has('oauth_state_id'))window.history.replaceState(null,'','/');bankBusy=false;linkHandler?.destroy();linkHandler=null;render();}};
+    if(resume)options.receivedRedirectUri=window.location.href;
+    linkHandler=Plaid.create(options);linkHandler.open();
+  }catch(e){removeLink();if(new URLSearchParams(window.location.search).has('oauth_state_id'))window.history.replaceState(null,'','/');bankBusy=false;bankWarning=e.message;notify(e.message,true);render();}
+}
+function bankResume(){
+  const query=new URLSearchParams(window.location.search);
+  if(!query.has('oauth_state_id'))return;
+  const flow=savedLink();page='finance';render();
+  if(flow&&flow.email===account.email&&bank.configured){
+    // Give Plaid the complete original return URL before cleaning the browser address.
+    openBankLink('',flow);
+  }else{removeLink();window.history.replaceState(null,'','/');bankWarning='Bank authorization expired. Start the connection again.';render();}
+}
+function bankAmount(t){
+  let formatted;try{formatted=C.money(Math.abs(t.amount),t.currency);}catch{formatted=String(Math.abs(t.amount))+' '+t.currency;}
+  return (t.amount>0?'−':'+')+formatted;
+}
+function bankPanel(){
+  const connections=bank.connections||[],transactions=bank.transactions||[];
+  const disabled=bankBusy?'disabled':'';
+  const intro=bankWarning?'<p class="bank-alert" role="alert">'+esc(bankWarning)+'</p>':'';
+  if(!bank.configured)return panel('Bank connections',intro+'<p class="muted">Link your checking accounts and credit cards to import and categorize transactions automatically. Configure Plaid on the server to enable this feature.</p>'+button('Refresh connection status','bank-reload','reset','secondary'),{icon:'finance',className:'full-panel bank-panel'});
+  const cards=connections.map(c=>'<div class="bank-connection"><div class="bank-connection-head"><div><strong>'+esc(c.name)+'</strong><small>'+esc(c.lastSyncAt?'Last checked '+new Date(c.lastSyncAt).toLocaleString():'Waiting for first sync')+'</small></div><span class="bank-status '+(c.error?'attention':'')+'">'+(c.error?'Needs attention':'Connected')+'</span></div><div class="bank-account-list">'+c.accounts.map(a=>'<div>'+icon('finance',16)+'<span>'+esc(a.name)+(a.mask?' · •••• '+esc(a.mask):'')+'</span><small>'+esc(a.subtype||a.type)+'</small></div>').join('')+'</div>'+(c.error?'<p class="bank-alert">'+esc(c.error)+'</p>':'')+'<div class="button-group">'+button('Sync','bank-sync','reset','secondary','data-id="'+esc(c.id)+'" '+disabled)+button('Reconnect','bank-reconnect','','secondary','data-id="'+esc(c.id)+'" '+disabled)+button('Disconnect','bank-disconnect','','danger-btn','data-id="'+esc(c.id)+'" '+disabled)+'</div></div>').join('');
+  const nonCurrency=transactions.filter(t=>t.currency!==state.profile.currency).length;
+  const possibleDuplicates=bank.environment==='production'&&!state.demo?state.transactions.filter(m=>transactions.some(t=>!t.pending&&t.type===m.type&&t.currency===state.profile.currency&&t.date===m.date&&Math.abs(t.amount)===m.amount&&t.category===m.category)).length:0;
+  const body=intro+(possibleDuplicates?'<p class="bank-alert">'+possibleDuplicates+' manual entries may duplicate bank records (same date, amount and category). Review them before relying on totals.</p>':'')+'<p class="muted">'+(bank.environment==='sandbox'?'Sandbox mode · sample bank data only; excluded from real dashboard totals. ':'Production · read-only transaction access. ')+(bank.automaticSync?'Scheduled daily sync enabled.':'Use Sync to fetch newly available data.')+' Bank posting delays apply.</p>'+(state.demo?'<p class="bank-alert">Demo mode does not include bank records in totals. Start tracking to see actual imported records.</p>':'')+(nonCurrency?'<p class="bank-alert">'+nonCurrency+' transactions use a different currency and are excluded from totals. No conversion is performed.</p>':'')+'<div class="bank-connections">'+(cards||'<p class="muted">No institutions connected yet.</p>')+'</div><div class="button-group">'+button(bankBusy?'Working…':'Connect bank','bank-link','plus','primary',disabled)+button('Sync all','bank-sync','reset','secondary',disabled+(connections.length?'':' disabled'))+button('Reload','bank-reload','reset','secondary',disabled)+'</div>';
+  return panel('Bank connections',body,{icon:'finance',className:'full-panel bank-panel'});
+}
+function bankTransactionsPanel(){
+  if(!bank.configured||!bank.connections.length)return '';
+  const tx=bank.transactions,review=tx.filter(t=>t.review&&!t.pending).length;
+  const filtered=tx.filter(t=>bankFilter==='all'||bankFilter==='review'&&t.review&&!t.pending||bankFilter==='excluded'&&t.type==='exclude'&&!t.pending||bankFilter==='pending'&&t.pending);
+  const pages=Math.max(1,Math.ceil(filtered.length/40));bankPage=Math.min(bankPage,pages-1);
+  const rows=filtered.slice(bankPage*40,(bankPage+1)*40).map(t=>'<tr><td>'+esc(t.date)+'</td><td><strong>'+esc(t.merchant||t.name)+'</strong><small class="bank-source">'+esc(t.institution+' · '+t.account)+'</small></td><td>'+esc(t.pending?'Pending':t.category)+(t.review?' <span class="bank-status attention">Review</span>':'')+'</td><td class="'+(t.amount<0?'positive':'negative')+'"><strong>'+esc(bankAmount(t))+'</strong></td><td>'+ (t.pending?'—':button('Categorize','bank-edit','edit','secondary','data-id="'+esc(t.id)+'" data-item="'+esc(t.itemId)+'"'))+'</td></tr>');
+  const filters='<div class="bank-filter">'+[['all','All'],['review','Review ('+review+')'],['excluded','Excluded'],['pending','Pending']].map(([k,v])=>button(v,'bank-filter','',k===bankFilter?'primary':'secondary','data-filter="'+k+'"')).join('')+'</div>';
+  return panel('Imported bank transactions', '<p class="muted">All imported history. Pending and excluded transfers are not included in totals. Refunds reduce expenses. Review categories and remove matching manual entries to avoid duplicates.</p>'+filters+(rows.length?'<div class="bank-record-table">'+tableWrap(['Date','Merchant / account','Category','Amount','Actions'],rows)+'</div>':'<p class="muted">No transactions in this view.</p>')+'<div class="bank-pager"><span>'+filtered.length+' records · Page '+(bankPage+1)+' of '+pages+'</span><div class="button-group">'+button('Previous','bank-prev','left','secondary',bankPage===0?'disabled':'')+button('Next','bank-next','right','secondary',bankPage>=pages-1?'disabled':'')+'</div></div>'+button('Export imported CSV','bank-export','download','secondary'),{icon:'list',className:'full-panel bank-panel'});
+}
+function bankEdit(itemId,transactionId){
+  const t=bank.transactions.find(x=>x.itemId===itemId&&x.id===transactionId),item=bank.connections.find(x=>x.id===itemId);
+  if(!t||!item||t.pending)return;
+  const cc=t.classification||{},value=cc.parts?'split':cc.type==='exclude'?'exclude':cc.type+':'+cc.category;
+  const opts=option('exclude','Exclude from finances',value)+C.CATEGORIES.map(c=>option('expense:'+c,c,value)).join('')+(t.amount<0?C.INCOME_CATEGORIES.map(c=>option('income:'+c,c,value)).join(''):'')+(t.amount>0?option('split','Split into two expenses',value):'');
+  const part1=cc.parts?.[0]||{},part2=cc.parts?.[1]||{};
+  const splitFields='<div id="bank-split" '+(value==='split'?'':'hidden')+'><div class="form-grid"><label>First category<select name="cat1">'+C.CATEGORIES.map(c=>option(c,c,part1.category||'Groceries')).join('')+'</select></label>'+field('First amount','amount1','number',part1.amount??'','min="0.01" step="0.01"')+'<label>Second category<select name="cat2">'+C.CATEGORIES.map(c=>option(c,c,part2.category||'Other')).join('')+'</select></label>'+field('Second amount','amount2','number',part2.amount??'','min="0.01" step="0.01"')+'</div><p class="muted">The two amounts must equal the imported debit exactly.</p></div>';
+  modal('Categorize bank transaction','<p><strong>'+esc(t.merchant||t.name)+'</strong> · '+esc(bankAmount(t))+'</p><label>Classification<select name="classification">'+opts+'</select></label>'+splitFields+'<label class="bank-check"><input type="checkbox" name="remember" value="yes"> Apply the same category to this merchant and payment direction</label><label class="bank-check"><input type="checkbox" name="reset" value="yes"> Remove this transaction override (merchant rules still apply)</label>','Save category',async form=>{
+    const selectedValue=String(form.get('classification'));let classification;
+    if(selectedValue==='split')classification={type:'expense',category:'Other',parts:[{category:String(form.get('cat1')),amount:readNumber(form,'amount1')},{category:String(form.get('cat2')),amount:readNumber(form,'amount2')}]};
+    else if(selectedValue==='exclude')classification={type:'exclude',category:''};
+    else {const [type,category]=selectedValue.split(':');classification={type,category};}
+    return bankAction('edit',{itemId,transactionId,revision:item.revision,classification,remember:form.get('remember')==='yes'&&selectedValue!=='split',reset:form.get('reset')==='yes'},'Category saved.');
+  },{wide:true});
+  dialog.querySelector('[name="classification"]').addEventListener('change',e=>{dialog.querySelector('#bank-split').hidden=e.target.value!=='split';});
+}
+function bankCSV(){
+  const rows=[['Date','Institution','Account','Merchant','Currency','Bank amount (positive debit)','Category','Type','Pending','Review','Split']];
+  for(const t of bank.transactions)rows.push([t.date,t.institution,t.account,t.merchant||t.name,t.currency,t.amount,t.category,t.type,t.pending,t.review,t.parts?JSON.stringify(t.parts):'']);
+  return rows.map(row=>row.map(C.csvEscape).join(',')).join('\r\n');
+}
+
 const authMessages={cancelled:'Google sign-in was cancelled. You can try again.',invalid:'Sign-in could not be verified. Start a new Google sign-in.',not_allowed:'This Google account is not on the approved account list.',unavailable:'The sign-in service is temporarily unavailable.'};
 let legacy=null;
 try{const raw=localStorage.getItem(C.KEY);if(raw)legacy=C.validateState(JSON.parse(raw));}catch{/* Legacy data is untouched. */}
 function loginView(message='',configured=true){
   document.documentElement.dataset.theme='minimal';
   document.title='Sign in · Life Analytics 2027';
-  app.innerHTML='<main class="auth-screen" id="main"><div class="auth-layout"><section class="auth-intro"><div class="auth-brand"><span class="brand-mark">'+icon('logo',26)+'</span><span>Life Analytics <strong>2027</strong></span></div><div><h1>Your life.<br>Your progress.</h1><p>Track activity, health and money in a single private workspace.</p><div class="auth-metrics"><span>'+icon('steps',18)+' Activity</span><span>'+icon('health',18)+' Health</span><span>'+icon('finance',18)+' Finance</span></div></div><div class="auth-bottom">'+icon('shield',18)+' Your records are tied to your Google account.</div></section><section class="auth-card"><span class="auth-icon">'+icon('shield',30)+'</span><h2>Welcome back</h2><p class="muted">Sign in with an approved Google account to access your dashboard on any device.</p>'+(message?'<div class="auth-alert" role="alert">'+esc(message)+'</div>':'')+(configured?'<a class="google-signin" href="/api/auth/login"><span class="google-g" aria-hidden="true">G</span> Continue with Google '+icon('right',18)+'</a>':button('Try again','reload-cloud','reset','primary'))+'<p class="auth-note">Google verifies your identity. Life Analytics stores your records in its own private database. No Google Drive, Gmail or financial permissions are requested.</p></section></div></main>';
+  app.innerHTML='<main class="auth-screen" id="main"><div class="auth-layout"><section class="auth-intro"><div class="auth-brand"><span class="brand-mark">'+icon('logo',26)+'</span><span>Life Analytics <strong>2027</strong></span></div><div><h1>Your life.<br>Your progress.</h1><p>Track activity, health and money in a single private workspace.</p><div class="auth-metrics"><span>'+icon('steps',18)+' Activity</span><span>'+icon('health',18)+' Health</span><span>'+icon('finance',18)+' Finance</span></div></div><div class="auth-bottom">'+icon('shield',18)+' Your records are tied to your Google account.</div></section><section class="auth-card"><span class="auth-icon">'+icon('shield',30)+'</span><h2>Welcome back</h2><p class="muted">Sign in with an approved Google account to access your dashboard on any device.</p>'+(message?'<div class="auth-alert" role="alert">'+esc(message)+'</div>':'')+(configured?'<a class="google-signin" href="/api/auth/login"><span class="google-g" aria-hidden="true">G</span> Continue with Google '+icon('right',18)+'</a>':button('Try again','reload-cloud','reset','primary'))+'<p class="auth-note">Google verifies your identity. Life Analytics stores your records in its own private database. Google sign-in does not request Google Drive, Gmail or financial permissions.</p></section></div></main>';
 }
 function loadingView(){document.documentElement.dataset.theme='minimal';app.innerHTML='<main class="auth-screen" id="main"><div class="loading-card"><span class="brand-mark">'+icon('logo',25)+'</span><h2>Life Analytics 2027</h2><p class="muted">Connecting to your private workspace…</p><span class="spinner" aria-label="Loading"></span></div></main>';}
 async function loadCloud({initial=false}={}){
@@ -22,7 +142,7 @@ async function loadCloud({initial=false}={}){
   else if(dialog.open)closeModal(true);
   try{
     const response=await fetch('/api/dashboard',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-    if(response.status===401){state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';const e=new URLSearchParams(window.location.search).get('authError');loginView(authMessages[e]??'');if(e)window.history.replaceState(null,'','/');return;}
+    if(response.status===401){clearBank();state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';const e=new URLSearchParams(window.location.search).get('authError');loginView(authMessages[e]??'');if(e)window.history.replaceState(null,'','/');return;}
     if(!response.ok){
       if(!state)loginView('The cloud service is not configured or temporarily unavailable. Verify the Vercel environment variables and database migration.',false);
       else {storageWarning='Could not load the latest cloud records. Your displayed data may be out of date.';conflict=true;render();}
@@ -31,9 +151,9 @@ async function loadCloud({initial=false}={}){
     const data=await response.json();
     const next=C.validateState(data.state);
     if(!data.account||typeof data.account.email!=='string'||!Number.isInteger(data.revision)||data.revision<0)throw Error('Invalid cloud response');
-    account=data.account;state=next;revision=data.revision;updatedAt=data.updatedAt;storageWarning='';conflict=false;
+    if(account&&account.email!==data.account.email)clearBank();account=data.account;state=next;revision=data.revision;updatedAt=data.updatedAt;storageWarning='';conflict=false;
     if(initial)pendingDraft=null;
-    render();
+    await refreshBanks();render();if(initial)bankResume();
     if(!initial)notify('Latest cloud records loaded.');
   }catch{
     if(!state)loginView('Unable to connect. Check your internet connection and cloud configuration, then try again.',false);
@@ -41,13 +161,13 @@ async function loadCloud({initial=false}={}){
   }finally{syncBusy=false;}
 }
 async function signOut(){
-  if(syncBusy)return;
+  if(syncBusy||bankBusy)return;
   if(pendingDraft&&!window.confirm('There is an unsaved change. Export it first or continue signing out without it.'))return;
   syncBusy=true;
   try{
     const response=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',cache:'no-store'});
     if(!response.ok)throw Error('Sign out failed');
-    state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';page='dashboard';loginView();notify('Signed out.');
+    clearBank();state=null;account=null;revision=null;pendingDraft=null;conflict=false;storageWarning='';page='dashboard';loginView();notify('Signed out.');
   }catch{notify('Sign-out could not be confirmed. Please try again.',true);}
   finally{syncBusy=false;}
 }
@@ -71,7 +191,7 @@ async function save(next,message){
   try{
     const response=await fetch('/api/dashboard',{method:'PUT',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json'},body});
     if(response.status===401){
-      state=null;account=null;revision=null;pendingDraft=null;conflict=false;closeModal(true);loginView('Your session expired. Sign in again; the unsaved change was not stored.');return false;
+      clearBank();state=null;account=null;revision=null;pendingDraft=null;conflict=false;closeModal(true);loginView('Your session expired. Sign in again; the unsaved change was not stored.');return false;
     }
     if(response.status===409){
       pendingDraft=clean;conflict=true;storageWarning='Another device changed the dashboard. Your attempted change was not saved. Export the unsaved draft if needed, then reload the latest cloud records.';
@@ -103,6 +223,7 @@ function render(){
   const theme=state.profile.theme, defaultTitle=page==='dashboard'?greet()+', '+state.profile.name.split(/\s+/)[0]:pageNames[page];
   app.innerHTML='<div class="shell">'+(mobileNav?'<button class="nav-scrim" type="button" data-action="toggle-nav" aria-label="Close navigation"></button>':'')+'<aside class="sidebar '+(mobileNav?'open':'')+'"><div class="brand"><span class="brand-mark">'+icon('logo',25)+'</span><span><strong>Life Analytics</strong><small>2027</small></span>'+iconBtn('Close navigation','toggle-nav','close','data-nav-close')+'</div><nav aria-label="Main navigation">'+navHTML()+'</nav><div class="sidebar-foot"><div class="local-badge">'+icon('shield',17)+'<span>Private workspace<small>Synced to your account</small></span></div><button class="profile-mini" data-action="navigate" data-page="settings"><span class="avatar">'+esc(initials())+'</span><span><strong>'+esc(state.profile.name)+'</strong><small>'+esc(account.email)+'</small></span>'+icon('right',16)+'</button>'+button('Sign out','logout','logout','secondary')+'</div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left">'+iconBtn('Toggle navigation','toggle-nav','menu')+'<span class="breadcrumb">Life Analytics <span>/</span> '+esc(pageNames[page])+'</span></div><div class="topbar-controls"><label class="theme-picker">'+icon('palette',17)+'<select id="theme-select" aria-label="Dashboard style">'+Object.entries(themes).map(([k,v])=>option(k,v,theme)).join('')+'</select></label><div class="date-picker">'+iconBtn('Previous day','date-prev','left')+'<label class="date-input-label">'+icon('calendar',18)+'<input type="date" id="selected-date" aria-label="Selected date" min="1900-01-01" max="2200-12-31" value="'+selected+'"></label>'+iconBtn('Next day','date-next','right')+'</div>'+button('Today','today','','secondary','aria-label="Go to today"')+'</div></header><main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">'+(page==='dashboard'?'YOUR PERSONAL DASHBOARD':esc(fmtDate()))+'</div><h1>'+esc(defaultTitle)+'</h1><p>'+esc(page==='dashboard'?'Your health, fitness and finances in one place.':{health:'Track your daily activity, recovery and workouts.',finance:'Understand what comes in, what goes out and what remains.',calendar:'Review your daily records across the month.',goals:'Set your own targets and monitor progress.',reports:'Explore your recorded data over time.',settings:'Manage your profile, goals and cloud records.'}[page])+'</p></div><div class="heading-actions">'+button('Log daily metrics','daily','plus','primary')+'</div></div>'+
   (storageWarning?'<div class="warning cloud-warning" role="alert"><span>'+icon('info',20)+esc(storageWarning)+'</span><div>'+button('Reload cloud records','reload-cloud','reset','secondary')+(pendingDraft?button('Export unsaved draft','export-draft','download','secondary'):'')+'</div></div>':'')+
+  (bankWarning&&page!=='finance'?'<div class="warning cloud-warning" role="alert"><span>'+icon('info',18)+' Bank records may be out of date. Open Finances to review.</span>'+button('Open Finances','navigate','','secondary','data-page="finance"')+'</div>':'')+
   (state.demo?'<div class="demo-banner"><div>'+icon('info',18)+'<span><strong>Demo mode</strong> · These are illustrative records, not your real data.</span></div>'+button('Start tracking','start-real','', 'secondary')+'</div>':'')+
   ({dashboard:dashboard,health:health,finance:financePage,calendar:calendarPage,goals:goalsPage,reports:reportsPage,settings:settingsPage}[page]())+
   '<footer>Life Analytics 2027 <span>•</span> '+(storageWarning?'Cloud sync needs attention.':'Saved to your Google-linked cloud workspace.')+'</footer></main></div></div>';
@@ -113,7 +234,7 @@ function quickActions(){
   return '<div class="quick-actions">'+[['steps','Log steps','daily','steps'],['weight','Log weight','daily','weight'],['sleep','Log sleep','daily','sleep'],['water','Log water','daily','water'],['workout','Log workout','workout',''],['expense','Add expense','transaction','expense'],['salary','Add income','transaction','income']].map(([ico,label,act,type])=>'<button class="quick-btn" data-action="'+act+'" data-kind="'+type+'" style="--metric:'+metricColor[ico]+'">'+icon(ico,20)+'<span>'+label+'</span></button>').join('')+'</div>';
 }
 function healthCards(includeFinance=false){
-  const d=current(),g=state.goals,w=C.inPeriod(state.workouts,selected,selected),lastW=C.latestMetric(state,'weight',selected),month=C.finance(state,C.monthStart(selected),selected);
+  const d=current(),g=state.goals,w=C.inPeriod(state.workouts,selected,selected),lastW=C.latestMetric(state,'weight',selected),month=C.finance(financialState(),C.monthStart(selected),selected);
   const prevW=C.latestMetric(state,'weight',C.addDays(selected,-7))?.value;
   const delta=lastW&&prevW!=null?C.round(lastW.value-prevW,1):null;
   const cards=[
@@ -132,11 +253,11 @@ function glance(){
   return panel(selected===today()?'Today at a glance':'Selected day at a glance','<div class="glance-layout">'+ring(s,'Logged goals',s==null?'var(--track)':'var(--accent)')+'<div class="glance-list">'+rows.map(([k,label,value])=>'<div><span style="color:'+metricColor[k]+'">'+icon(k,19)+'</span><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join('')+'</div></div><p class="muted fine">Score averages recorded step, sleep, water and completed-workout targets; missing metrics are excluded.</p>',{icon:'health',className:'glance-panel'});
 }
 function expensePanel(){
-  const f=C.finance(state,C.monthStart(selected),selected),p=C.percent(f.spent,state.goals.budget);
+  const f=C.finance(financialState(),C.monthStart(selected),selected),p=C.percent(f.spent,state.goals.budget);
   return panel('Expenses · '+C.dateLabel(selected,{month:'short'}),'<div class="panel-value-row"><div><strong class="large-number">'+esc(cash(f.spent))+'</strong><p class="muted">of '+esc(cash(state.goals.budget))+' budget</p></div><span class="pill '+(p>100?'danger':'')+'">'+p+'% used</span></div>'+progress(p,p>100?'var(--danger)':'var(--accent)')+donut(f.categories,f.spent,currency()),{icon:'expense',className:'expense-panel',action:iconBtn('Add expense','transaction','plus','data-kind="expense"')});
 }
 function salaryPanel(){
-  const f=C.finance(state,C.monthStart(selected),selected),p=f.savingsRate;
+  const f=C.finance(financialState(),C.monthStart(selected),selected),p=f.savingsRate;
   return panel('Salary & cash flow','<div class="salary-highlight"><span>'+icon('salary',21)+' Salary received</span><strong>'+esc(cash(f.salary))+'</strong></div><div class="finance-list">'+[['Total income',f.received,'positive'],['Expenses',f.spent,'negative'],['Net cash flow',f.savings,f.savings>=0?'positive':'negative']].map(([label,n,cls])=>'<div><span>'+label+'</span><strong class="'+cls+'">'+esc(label==='Expenses'&&n>0?'−'+cash(n):cash(n))+'</strong></div>').join('')+'<div><span>Savings rate</span><strong class="'+(p!=null&&p<0?'negative':'positive')+'">'+(p==null?'—':p+'%')+'</strong></div></div>',{icon:'salary',className:'salary-panel',action:iconBtn('Add income','transaction','plus','data-kind="income"')});
 }
 function rangeControl(){return '<div class="segments" aria-label="Report period">'+C.PERIODS.map(p=>'<button data-action="period" data-period="'+p+'" aria-pressed="'+(period===p)+'" class="'+(period===p?'selected':'')+'">'+p+'</button>').join('')+'</div>';}
@@ -148,12 +269,12 @@ function trendsPanel(title='Health trends'){
 function weeklyPanel(){
   const start=C.weekStart(selected),end=C.addDays(start,6),w=C.workoutWeek(state,selected);
   const days=C.dateRange(start,end);
-  const count=days.map(d=>{const x=C.getDay(state,d);const has=Object.keys(x).length||w.items.some(a=>a.date===d)||state.transactions.some(a=>a.date===d);return '<button class="week-day '+(d===selected?'selected':'')+'" data-action="select-date" data-date="'+d+'" aria-label="'+esc(fmtDate(d)+(has?' recorded':' not recorded'))+'" aria-pressed="'+(d===selected)+'"><small>'+C.dateLabel(d,{weekday:'short'})+'</small><span class="'+(has?'done':'')+'">'+(has?icon('check',15):C.fromKey(d).getDate())+'</span></button>';}).join('');
+  const count=days.map(d=>{const x=C.getDay(state,d);const has=Object.keys(x).length||w.items.some(a=>a.date===d)||financialState().transactions.some(a=>a.date===d);return '<button class="week-day '+(d===selected?'selected':'')+'" data-action="select-date" data-date="'+d+'" aria-label="'+esc(fmtDate(d)+(has?' recorded':' not recorded'))+'" aria-pressed="'+(d===selected)+'"><small>'+C.dateLabel(d,{weekday:'short'})+'</small><span class="'+(has?'done':'')+'">'+(has?icon('check',15):C.fromKey(d).getDate())+'</span></button>';}).join('');
   const averageTo=selected<end?selected:end;
   return panel('This week','<div class="week-days">'+count+'</div><div class="week-stats"><div><span>'+icon('steps',16)+' Avg. steps</span><strong>'+C.formatNum(C.metricAverage(state,'steps',start,averageTo))+'</strong></div><div><span>'+icon('sleep',16)+' Avg. sleep</span><strong>'+C.duration(C.metricAverage(state,'sleep',start,averageTo))+'</strong></div><div><span>'+icon('workout',16)+' Workout days</span><strong>'+w.days+' / '+state.goals.workouts+'</strong></div></div>',{icon:'calendar',className:'week-panel',action:button('Calendar','navigate','','text-btn','data-page="calendar"')});
 }
 function goalsList(compact=false){
-  const rows=C.goalRows(state,selected),shown=compact?rows.filter(x=>['steps','weight','workout','salary'].includes(x.key)):rows;
+  const rows=C.goalRows(financialState(),selected),shown=compact?rows.filter(x=>['steps','weight','workout','salary'].includes(x.key)):rows;
   return '<div class="goal-list">'+shown.map(x=>{const format=v=>v==null?'—':x.unit==='money'?cash(v):C.formatNum(v,2)+x.unit;return '<div class="goal-row"><span class="goal-icon" style="--metric:'+metricColor[x.key]+'">'+icon(x.key,19)+'</span><div><div class="goal-label"><strong>'+esc(x.label)+'</strong><span>'+esc(format(x.current))+'</span></div>'+progress(x.progress,x.key==='expense'&&x.progress>100?'var(--danger)':metricColor[x.key])+'<div class="goal-target"><small>Target: '+esc(format(x.target))+'</small><small>'+(x.progress==null?'—':x.progress+'%')+'</small></div></div></div>';}).join('')+'</div>';
 }
 function goalsPanel(){return panel('Goals & progress',goalsList(true),{icon:'goals',className:'goals-panel',action:button('View all','navigate','','text-btn','data-page="goals"')});}
@@ -162,7 +283,7 @@ function workoutPanel(){const w=C.workoutWeek(state,selected);return panel('Work
 function dashboard(){
   const theme=state.profile.theme;
   if(theme==='calendar')return healthCards(true)+calendarLayout()+ '<div class="dashboard-grid calendar-bottom">'+trendsPanel()+salaryPanel()+goalsPanel()+'</div>'+quickActions();
-  const hero=theme==='analyst'?'<section class="analyst-hero"><div><h2>Life Analytics 2027</h2><p>Health · Fitness · Finance</p></div><div><span>Days recorded in '+selected.slice(0,4)+'</span><strong>'+Object.keys(state.days).filter(d=>d.slice(0,4)===selected.slice(0,4)&&d<=selected).length+'</strong></div><div><span>Annual net savings</span><strong>'+esc(cash(C.finance(state,selected.slice(0,4)+'-01-01',selected).savings))+'</strong></div></section>':'';
+  const hero=theme==='analyst'?'<section class="analyst-hero"><div><h2>Life Analytics 2027</h2><p>Health · Fitness · Finance</p></div><div><span>Days recorded in '+selected.slice(0,4)+'</span><strong>'+Object.keys(state.days).filter(d=>d.slice(0,4)===selected.slice(0,4)&&d<=selected).length+'</strong></div><div><span>Annual net savings</span><strong>'+esc(cash(C.finance(financialState(),selected.slice(0,4)+'-01-01',selected).savings))+'</strong></div></section>':'';
   return hero+healthCards(theme==='analyst'||theme==='midnight')+'<div class="dashboard-grid layout-'+theme+'">'+glance()+expensePanel()+salaryPanel()+trendsPanel()+weeklyPanel()+goalsPanel()+workoutPanel()+sleepPanel()+'</div>'+quickActions();
 }
 function dateCalendar(){
@@ -170,7 +291,7 @@ function dateCalendar(){
   const month=selected.slice(0,7);
   const days=C.dateRange(first,C.addDays(first,Math.ceil((C.fromKey(start).getDay()+C.fromKey(C.monthEnd(selected)).getDate())/7)*7-1));
   const records=days.map(d=>{
-    const e=C.getDay(state,d),w=state.workouts.some(x=>x.date===d),f=state.transactions.some(x=>x.date===d);
+    const e=C.getDay(state,d),w=state.workouts.some(x=>x.date===d),f=financialState().transactions.some(x=>x.date===d);
     const dots=[...Object.keys(C.METRICS).filter(k=>e[k]!=null),...(w?['workout']:[]),...(f?['expense']:[])];
     const outside=!d.startsWith(month);
     return '<button class="calendar-day '+(outside?'outside':'')+' '+(d===selected?'selected':'')+' '+(d===today()?'today':'')+'" data-action="select-date" data-date="'+d+'" aria-pressed="'+(d===selected)+'" aria-label="'+esc(fmtDate(d)+', '+dots.length+' tracked categories')+'"><span>'+C.fromKey(d).getDate()+'</span><div class="calendar-dots">'+dots.map(k=>'<i style="background:'+metricColor[k]+'"></i>').join('')+'</div><small>'+(e.steps!=null?C.formatNum(e.steps)+' steps':dots.length?'Logged':'')+'</small></button>';
@@ -178,7 +299,7 @@ function dateCalendar(){
   return '<div class="calendar-toolbar"><h3>'+esc(C.dateLabel(selected,{month:'long',year:'numeric'}))+'</h3><div>'+iconBtn('Previous month','month-prev','left')+iconBtn('Next month','month-next','right')+button('Today','today','','secondary')+'</div></div><div class="calendar-grid"><div class="week-header">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>'<span>'+x+'</span>').join('')+'</div><div class="month-grid">'+records+'</div></div><div class="calendar-legend">'+Object.entries(metricColor).filter(([k])=>k!=='salary').map(([k,c])=>'<span><i style="background:'+c+'"></i>'+esc(k[0].toUpperCase()+k.slice(1))+'</span>').join('')+'</div>';
 }
 function dayDetails(){
-  const d=current(),f=C.finance(state,selected,selected),w=C.inPeriod(state.workouts,selected,selected);
+  const d=current(),f=C.finance(financialState(),selected,selected),w=C.inPeriod(state.workouts,selected,selected);
   return '<div class="day-detail"><div class="detail-title"><h3>'+esc(fmtDate())+'</h3>'+iconBtn('Edit daily metrics','daily','edit')+'</div><div class="detail-list">'+Object.keys(C.METRICS).map(k=>'<div><span style="color:'+metricColor[k]+'">'+icon(k,19)+'</span><span>'+C.METRICS[k].label+'</span><strong>'+esc(textMetric(k,d[k]))+'</strong></div>').join('')+'<div><span style="color:'+metricColor.workout+'">'+icon('workout',19)+'</span><span>Workouts</span><strong>'+w.length+'</strong></div><div><span style="color:'+metricColor.expense+'">'+icon('expense',19)+'</span><span>Expenses</span><strong>'+esc(cash(f.spent))+'</strong></div><div><span style="color:'+metricColor.salary+'">'+icon('salary',19)+'</span><span>Income</span><strong>'+esc(cash(f.received))+'</strong></div></div><div class="notes-box"><div><strong>Notes</strong>'+iconBtn('Edit day notes','daily','edit','data-kind="notes"')+'</div><p>'+esc(d.notes||'No notes for this day.')+'</p></div></div>';
 }
 function calendarLayout(){return '<div class="calendar-layout">'+panel('Activity calendar','<div class="calendar-content">'+dateCalendar()+dayDetails()+'</div>',{icon:'calendar',className:'calendar-panel'})+'<div class="calendar-aside">'+expensePanel()+weeklyPanel()+'</div></div>';}
@@ -196,12 +317,16 @@ function health(){
 }
 function transactionTable(items){
   if(!items.length)return empty('No transactions recorded through this date.',button('Add expense','transaction','plus','primary','data-kind="expense"'));
-  return tableWrap(['Date','Category','Type','Amount','Note','Actions'],items.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>'<tr><td>'+esc(C.dateLabel(t.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(t.category)+'</strong></td><td><span class="type-pill '+t.type+'">'+esc(t.type)+'</span></td><td class="'+(t.type==='income'?'positive':'negative')+'"><strong>'+esc((t.type==='income'?'+':'−')+cash(t.amount))+'</strong></td><td class="wrap-cell">'+esc(t.note||'—')+'</td><td class="table-actions">'+iconBtn('Edit transaction','transaction','edit','data-id="'+esc(t.id)+'"')+iconBtn('Delete transaction','delete-transaction','trash','data-id="'+esc(t.id)+'"')+'</td></tr>'));
+  return tableWrap(['Date','Category','Type','Amount','Note','Actions'],items.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>{
+    const refund=t.type==='expense'&&t.amount<0,positive=t.type==='income'||refund;
+    const actions=t.bankId?button('Categorize','bank-edit','edit','secondary','data-id="'+esc(t.bankId)+'" data-item="'+esc(t.bankItem)+'"'):iconBtn('Edit transaction','transaction','edit','data-id="'+esc(t.id)+'"')+iconBtn('Delete transaction','delete-transaction','trash','data-id="'+esc(t.id)+'"');
+    return '<tr><td>'+esc(C.dateLabel(t.date,{month:'short',day:'numeric',year:'numeric'}))+'</td><td><strong>'+esc(t.category)+'</strong></td><td><span class="type-pill '+t.type+'">'+esc(refund?'refund':t.type)+'</span></td><td class="'+(positive?'positive':'negative')+'"><strong>'+esc((positive?'+':'−')+cash(Math.abs(t.amount)))+'</strong></td><td class="wrap-cell">'+esc(t.note||'—')+(t.bankId?'<small class="bank-source">'+esc(t.institution)+' · Imported</small>':'')+'</td><td class="table-actions">'+actions+'</td></tr>';
+  }));
 }
 function financePage(){
-  const f=C.finance(state,C.monthStart(selected),selected),year=C.finance(state,selected.slice(0,4)+'-01-01',selected);
-  return '<div class="summary-grid">'+[['Income (MTD)',f.received,'salary'],['Expenses (MTD)',f.spent,'expense'],['Net cash flow (MTD)',f.savings,'finance'],['Net savings (YTD)',year.savings,'goals']].map(([label,v,k])=>'<div class="summary-card"><span>'+icon(k,20)+esc(label)+'</span><strong>'+esc(cash(v))+'</strong></div>').join('')+'</div><div class="dashboard-grid finance-grid">'+expensePanel()+salaryPanel()+panel('Monthly budget','<strong class="large-number">'+esc(cash(state.goals.budget-f.spent))+'</strong><p class="muted">'+(f.spent>state.goals.budget?'Over budget':'Budget remaining')+'</p>'+progress(C.percent(f.spent,state.goals.budget),f.spent>state.goals.budget?'var(--danger)':'var(--accent)')+'<div class="spacer-small"></div>'+button('Edit budget','edit-goals','edit','secondary'),{icon:'goals',className:'budget-panel'})+'</div>'+
-  panel('Transactions · '+C.dateLabel(selected,{month:'long',year:'numeric'}),'<p class="muted fine">Month-to-date through '+esc(fmtDate())+'.</p>'+transactionTable([...f.expenses,...f.income]),{icon:'finance',className:'full-panel',action:'<div class="button-group">'+button('Add expense','transaction','plus','secondary','data-kind="expense"')+button('Add income','transaction','plus','primary','data-kind="income"')+'</div>'});
+  const f=C.finance(financialState(),C.monthStart(selected),selected),year=C.finance(financialState(),selected.slice(0,4)+'-01-01',selected);
+  return bankPanel()+'<div class="summary-grid">'+[['Income (MTD)',f.received,'salary'],['Expenses (MTD)',f.spent,'expense'],['Net cash flow (MTD)',f.savings,'finance'],['Net savings (YTD)',year.savings,'goals']].map(([label,v,k])=>'<div class="summary-card"><span>'+icon(k,20)+esc(label)+'</span><strong>'+esc(cash(v))+'</strong></div>').join('')+'</div><div class="dashboard-grid finance-grid">'+expensePanel()+salaryPanel()+panel('Monthly budget','<strong class="large-number">'+esc(cash(state.goals.budget-f.spent))+'</strong><p class="muted">'+(f.spent>state.goals.budget?'Over budget':'Budget remaining')+'</p>'+progress(C.percent(f.spent,state.goals.budget),f.spent>state.goals.budget?'var(--danger)':'var(--accent)')+'<div class="spacer-small"></div>'+button('Edit budget','edit-goals','edit','secondary'),{icon:'goals',className:'budget-panel'})+'</div>'+
+  panel('Transactions · '+C.dateLabel(selected,{month:'long',year:'numeric'}),'<p class="muted fine">Month-to-date through '+esc(fmtDate())+'.</p>'+transactionTable([...f.expenses,...f.income]),{icon:'finance',className:'full-panel',action:'<div class="button-group">'+button('Add expense','transaction','plus','secondary','data-kind="expense"')+button('Add income','transaction','plus','primary','data-kind="income"')+'</div>'})+bankTransactionsPanel();
 }
 function goalsPage(){return '<div class="dashboard-grid goals-grid">'+panel('Your targets',goalsList(false),{icon:'goals',action:button('Edit targets','edit-goals','edit','primary')})+panel('How progress is calculated','<div class="explanation"><p>Steps, sleep and water use the average of logged values in the last seven days.</p><p>Weight compares the latest recorded value with your earliest recorded baseline and target.</p><p>Workout goals count distinct workout days in the Monday–Sunday week.</p><p>Budget shows expenses through the selected date. Annual net savings is income minus expenses from January 1.</p><p>Targets are editable tracking preferences, not medical or financial recommendations.</p></div>',{icon:'info'})+'</div>';}
 function reportTable(start,end){
@@ -209,16 +334,16 @@ function reportTable(start,end){
  return rows.length?tableWrap(['Date','Steps','Weight','Sleep','Water','Notes','Actions'],rows):empty('No daily records in the selected period.');
 }
 function reportsPage(){
- const start=C.periodStart(selected,period),f=C.finance(state,start,selected),w=C.inPeriod(state.workouts,start,selected);
- const months=[];let m=C.monthStart(start);while(m<=selected){const a=m<start?start:m,b=C.monthEnd(m)>selected?selected:C.monthEnd(m),v=C.finance(state,a,b);months.push({label:C.dateLabel(m,{month:'short'}),income:v.received,expense:v.spent});m=C.addMonths(m,1);}
+ const start=C.periodStart(selected,period),f=C.finance(financialState(),start,selected),w=C.inPeriod(state.workouts,start,selected);
+ const months=[];let m=C.monthStart(start);while(m<=selected){const a=m<start?start:m,b=C.monthEnd(m)>selected?selected:C.monthEnd(m),v=C.finance(financialState(),a,b);months.push({label:C.dateLabel(m,{month:'short'}),income:v.received,expense:v.spent});m=C.addMonths(m,1);}
  const bars=months.map(x=>({label:x.label,value:x.expense}));
  return '<div class="report-range"><div><strong>'+esc(fmtDate(start))+' → '+esc(fmtDate())+'</strong><span class="muted"> · '+C.dateRange(start,selected).length+' days</span></div>'+rangeControl()+'</div><div class="summary-grid">'+[['Average steps',C.formatNum(C.metricAverage(state,'steps',start,selected)),'steps'],['Workouts',w.length,'workout'],['Income',cash(f.received),'salary'],['Net cash flow',cash(f.savings),'finance']].map(([l,v,k])=>'<div class="summary-card"><span>'+icon(k,20)+l+'</span><strong>'+esc(v)+'</strong></div>').join('')+'</div><div class="dashboard-grid reports-grid">'+trendsPanel()+panel('Expenses by month',barChart(bars,metricColor.expense,currency()),{icon:'expense'})+panel('Expense breakdown',donut(f.categories,f.spent,currency()),{icon:'finance'})+'</div>'+panel('Daily records',reportTable(start,selected),{icon:'list',className:'full-panel',action:button('Export all daily CSV','export-daily','download','secondary')})+panel('Workout records',workoutTable(w),{icon:'workout',className:'full-panel',action:button('Export all workouts CSV','export-workout','download','secondary')})+panel('Finance records',transactionTable([...f.expenses,...f.income]),{icon:'finance',className:'full-panel',action:button('Export all finance CSV','export-finance','download','secondary')});
 }
 function settingsPage(){
  return '<div class="settings-grid">'+panel('Profile & appearance','<form id="profile-form" class="settings-form"><label>Display name<input name="name" maxlength="80" required value="'+esc(state.profile.name)+'"></label><label>Currency<select name="currency">'+C.CURRENCIES.map(x=>option(x,x,state.profile.currency)).join('')+'</select><small>Changes display currency only; amounts are not converted.</small></label><label>Dashboard style<select name="theme">'+Object.entries(themes).map(([k,v])=>option(k,v,state.profile.theme)).join('')+'</select></label><button class="btn primary" type="submit">'+icon('check',17)+'Save preferences</button></form>',{icon:'settings'})+
  panel('Google account & sync','<div class="account-status"><span class="avatar">'+esc(initials())+'</span><div><strong>'+esc(account.name)+'</strong><small>'+esc(account.email)+'</small></div></div><p class="muted">Your dashboard is saved to the database for this Google account and reloaded when you sign in on another device. No cloud records are saved in browser localStorage.</p><div class="settings-actions">'+button('Reload cloud records','reload-cloud','reset','secondary')+button('Sign out','logout','logout','secondary')+'</div>',{icon:'shield'})+
- panel('Backup & export','<p class="muted">Download a full JSON backup or restore a backup to your cloud account. CSV files can be opened in a spreadsheet.</p><div class="settings-actions">'+button('Export JSON backup','export-json','download','primary')+button('Import JSON backup','import-json','upload','secondary')+'<input id="import-file" type="file" accept=".json,application/json" hidden>'+button('Export daily metrics CSV','export-daily','download','secondary')+button('Export all finance CSV','export-finance','download','secondary')+button('Export all workouts CSV','export-workout','download','secondary')+(pendingDraft?button('Export unsaved draft','export-draft','download','secondary'):'')+'</div>',{icon:'download'})+
- panel('Cloud records','<div class="data-counts"><div><strong>'+Object.keys(state.days).length+'</strong><small>Days recorded</small></div><div><strong>'+state.workouts.length+'</strong><small>Workouts</small></div><div><strong>'+state.transactions.length+'</strong><small>Transactions</small></div></div><p class="muted">Revision '+revision+' · '+esc(updatedAt?new Date(updatedAt).toLocaleString():'Cloud records ready')+'. Clearing records affects this account across devices.</p><div class="settings-actions">'+button('Clear all records','reset','trash','danger-btn')+button('Load sample records','load-demo','reset','secondary')+'</div>',{icon:'finance'})+
+ panel('Backup & export','<p class="muted">Download or restore a JSON backup of manual dashboard records. Imported bank data is stored separately; export it from Finances. CSV files can be opened in a spreadsheet.</p><div class="settings-actions">'+button('Export JSON backup','export-json','download','primary')+button('Import JSON backup','import-json','upload','secondary')+'<input id="import-file" type="file" accept=".json,application/json" hidden>'+button('Export daily metrics CSV','export-daily','download','secondary')+button('Export all finance CSV','export-finance','download','secondary')+button('Export all workouts CSV','export-workout','download','secondary')+(pendingDraft?button('Export unsaved draft','export-draft','download','secondary'):'')+'</div>',{icon:'download'})+
+ panel('Cloud records','<div class="data-counts"><div><strong>'+Object.keys(state.days).length+'</strong><small>Days recorded</small></div><div><strong>'+state.workouts.length+'</strong><small>Workouts</small></div><div><strong>'+state.transactions.length+'</strong><small>Transactions</small></div></div><p class="muted">Revision '+revision+' · '+esc(updatedAt?new Date(updatedAt).toLocaleString():'Cloud records ready')+'. Clearing manual dashboard records affects this account across devices. Bank connections and imports are managed separately.</p><div class="settings-actions">'+button('Clear all records','reset','trash','danger-btn')+button('Load sample records','load-demo','reset','secondary')+'</div>',{icon:'finance'})+
  (legacy?panel('Previous browser version','<p class="muted">A dashboard from the older local-only version was found in this browser. It has not been uploaded. Import it only if it belongs to you. Import replaces the current cloud records; export a backup first if needed.</p><div class="settings-actions">'+button('Import previous browser data','import-legacy','upload','primary')+button('Export previous browser data','export-legacy','download','secondary')+button('Remove previous browser copy','remove-legacy','trash','danger-btn')+'</div>',{icon:'info'}):'')+
  panel('Goals & targets','<p class="muted">Manage daily health targets, weekly workout frequency, monthly spending and annual net savings.</p>'+button('Edit targets','edit-goals','edit','primary'),{icon:'goals'})+'</div>';
 }
@@ -290,8 +415,18 @@ function action(e){
   const a=el.dataset.action;
   if(a==='reload-cloud'){if(!syncBusy)loadCloud({initial:!state});return;}
   if(a==='logout'){signOut();return;}
-  if(!state||!account||syncBusy)return;
+  if(!state||!account||syncBusy||bankBusy)return;
   switch(a){
+    case 'bank-link':openBankLink();break;
+    case 'bank-sync':bankAction('sync',el.dataset.id?{itemId:el.dataset.id}:{},'Bank sync finished.');break;
+    case 'bank-reconnect':openBankLink(el.dataset.id);break;
+    case 'bank-reload':if(!bankBusy){bankBusy=true;refreshBanks().finally(()=>{bankBusy=false;render();});}break;
+    case 'bank-disconnect':confirmModal('Disconnect this institution?','Plaid access will be revoked and this institution’s imported records removed from reports. Export imported CSV first if you want a copy. Your manual entries are unchanged.','Disconnect',()=>bankAction('disconnect',{itemId:el.dataset.id},'Bank disconnected.'));break;
+    case 'bank-edit':bankEdit(el.dataset.item,el.dataset.id);break;
+    case 'bank-filter':bankFilter=el.dataset.filter;bankPage=0;render();break;
+    case 'bank-prev':bankPage=Math.max(0,bankPage-1);render();break;
+    case 'bank-next':bankPage++;render();break;
+    case 'bank-export':download('life-analytics-imported-bank.csv',bankCSV(),'text/csv;charset=utf-8');break;
     case 'navigate':switchPage(el.dataset.page);break;
     case 'toggle-nav':mobileNav=!mobileNav;render();break;
     case 'date-prev':setDate(C.addDays(selected,-1));break;
@@ -310,15 +445,15 @@ function action(e){
     case 'delete-workout':confirmModal('Delete workout?','This workout will be removed permanently unless you restore a previous backup.','Delete workout',()=>mutate(s=>{s.workouts=s.workouts.filter(x=>x.id!==el.dataset.id);},'Workout deleted.'));break;
     case 'delete-transaction':confirmModal('Delete transaction?','This transaction will be removed permanently unless you restore a previous backup.','Delete transaction',()=>mutate(s=>{s.transactions=s.transactions.filter(x=>x.id!==el.dataset.id);},'Transaction deleted.'));break;
     case 'start-real':confirmModal('Start your real dashboard?','All sample records, including any records added in demo mode, will be removed. Your style and targets stay the same.','Start tracking',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'Ready to track.'));break;
-    case 'reset':confirmModal('Clear all records?','This permanently removes every daily log, workout and transaction in your cloud account across all devices. Export a backup first if you want to retain them.','Clear records',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'All records cleared.'));break;
-    case 'load-demo':confirmModal('Replace with sample records?','Your current records will be replaced by illustrative demo data. Export a backup first if needed.','Load sample data',()=>replace({...C.demoState(selected),profile:{...state.profile},goals:{...state.goals}},'Sample records loaded.'));break;
+    case 'reset':confirmModal('Clear all records?','This permanently removes manual daily logs, workouts and transactions in your cloud account. Imported bank records are managed separately in Finances. Export a backup first if you want to retain them.','Clear records',()=>replace({...C.blankState(),profile:{...state.profile},goals:{...state.goals}},'All records cleared.'));break;
+    case 'load-demo':confirmModal('Replace with sample records?','Your manual records will be replaced by illustrative demo data. Bank records are unchanged and hidden from demo totals. Export a backup first if needed.','Load sample data',()=>replace({...C.demoState(selected),profile:{...state.profile},goals:{...state.goals}},'Sample records loaded.'));break;
     case 'export-json':exportJSON();break;
     case 'export-draft':if(pendingDraft)download('life-analytics-unsaved-draft-'+today()+'.json',JSON.stringify(pendingDraft,null,2),'application/json');break;
     case 'export-legacy':if(legacy)download('life-analytics-legacy-'+today()+'.json',JSON.stringify(legacy,null,2),'application/json');break;
     case 'import-legacy':if(legacy)confirmModal('Import previous browser data?','This uploads the old browser data to the currently signed-in account and replaces the existing cloud dashboard.','Import to cloud',()=>replace(legacy,'Previous data imported.'));break;
     case 'remove-legacy':if(legacy)confirmModal('Remove previous browser copy?','This removes only the old local browser copy. It does not delete the cloud records.','Remove old copy',()=>{try{localStorage.removeItem(C.KEY);legacy=null;render();notify('Old browser copy removed.');}catch{notify('Could not remove browser copy.',true);return false;}});break;
     case 'export-daily':download('life-analytics-daily.csv',C.dailyCSV(state),'text/csv;charset=utf-8');break;
-    case 'export-finance':download('life-analytics-finance.csv',C.financeCSV(state),'text/csv;charset=utf-8');break;
+    case 'export-finance':download('life-analytics-finance.csv',C.financeCSV(financialState()),'text/csv;charset=utf-8');break;
     case 'export-workout':download('life-analytics-workouts.csv',C.workoutCSV(state),'text/csv;charset=utf-8');break;
     case 'import-json':app.querySelector('#import-file')?.click();break;
   }
@@ -326,7 +461,7 @@ function action(e){
 app.addEventListener('click',action);dialog.addEventListener('click',action);
 app.addEventListener('change',async e=>{
   const el=e.target;
-  if(!state||!account||syncBusy)return;
+  if(!state||!account||syncBusy||bankBusy)return;
   if(el.id==='theme-select')await mutate(s=>{s.profile.theme=el.value;},'Style updated.');
   if(el.id==='selected-date')setDate(el.value);
   if(el.id==='import-file'&&el.files?.[0]){
@@ -339,7 +474,7 @@ app.addEventListener('change',async e=>{
   }
 });
 app.addEventListener('submit',async e=>{
-  if(e.target.id!=='profile-form'||!state||syncBusy)return;e.preventDefault();
+  if(e.target.id!=='profile-form'||!state||syncBusy||bankBusy)return;e.preventDefault();
   const form=new FormData(e.target),name=String(form.get('name')??'').trim();
   if(!name){notify('Enter a display name.',true);return;}
   await mutate(s=>{s.profile={name,currency:String(form.get('currency')),theme:String(form.get('theme'))};},'Preferences saved.');

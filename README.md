@@ -1,78 +1,66 @@
-# Life Analytics 2027 · Cloud v2
+# Life Analytics 2027 — v3.0 · Plaid bank integration
 
-The six dashboard designs, daily health entries, workouts, expenses, salary, calendar, goals, and reports from v1, with private Google sign-in and persistent Neon Postgres storage.
+This is an additive upgrade of the Google-authenticated v2 dashboard. All six themes and manual health, finance and workout records remain supported. Read README-v2.md for initial Google / Neon setup if needed. No real credentials or financial data are included in this package.
 
-## Deploy to your existing Vercel project
+## Upgrade an existing v2 deployment
 
-1. In Vercel, open the existing project and use Storage / Marketplace to provision a Neon Postgres integration. Create a dedicated database and connect it to the Production environment. Verify that the integration added `DATABASE_URL` (the app also supports `POSTGRES_URL`).
-2. Open the Neon database SQL Editor. Run the complete [db/schema.sql](db/schema.sql) script. It creates four tables and can safely be run again. Alternatively run the local migration command below.
-3. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project. Open **Google Auth Platform**. Configure Branding and Audience; for personal Gmail accounts select External. While the app is in Testing, add your own Google email under Test users. Under Clients create an OAuth client of type **Web application**. In Authorized redirect URIs enter:
-   
-   `https://YOUR-EXACT-VERCEL-DOMAIN/api/auth/callback`
-   
-   Use your actual stable production domain, without a trailing slash after callback. Optionally add `http://localhost:5173/api/auth/callback` for local development. The app requests only openid, email, and profile.
-4. In Vercel project Settings > Environment Variables, set the following for Production:
-   
-   | Variable | Value |
-   | --- | --- |
-   | APP_URL | Exact HTTPS production origin, e.g. `https://life-analytics-example.vercel.app` |
-   | GOOGLE_CLIENT_ID | Google OAuth web client ID |
-   | GOOGLE_CLIENT_SECRET | Google OAuth web client secret (sensitive) |
-   | ALLOWED_GOOGLE_EMAILS | Your verified Gmail address. Separate additional permitted accounts with commas. |
-   | DATABASE_URL | Neon connection string, typically provided by the integration (sensitive) |
+1. Back up current manual records using Settings > Export JSON backup in the existing app.
+2. In your **existing** Neon project, use SQL Editor on the production branch and run the entire `db/plaid.sql` script. This is additive and idempotent. It creates three new tables: `la_bank_items`, `la_bank_flows`, `la_bank_rules`. Do not delete existing Google or dashboard tables. For a new install, use the complete `db/schema.sql` instead.
+3. Create or open your [Plaid Dashboard](https://dashboard.plaid.com/). Verify that the Transactions product is available, the intended environment is enabled, and the institution is supported. For real bank data use the production secret and set PLAID_ENV to production. For initial simulated testing use sandbox credentials and PLAID_ENV=sandbox. Sandbox imports are isolated and excluded from real dashboard financial totals.
+4. In Plaid Dashboard > Developers > API / Allowed redirect URIs, register the exact stable production HTTPS origin plus a trailing slash, e.g. `https://your-actual-domain.vercel.app/`. This is the Plaid Link bank OAuth return address; your existing Google OAuth callback stays at `https://your-actual-domain.vercel.app/api/auth/callback`. The app resumes the same short-lived Link token after redirect in the initiating browser tab. If an embedded webview opens a separate tab and loses its session, start the connection again from a regular browser. Verify your domain in Vercel project Settings > Domains. Plaid may require application details or institution-specific production approval.
+5. Keep all five v2 Production environment variables already present. Add the following under Vercel project Settings > Environment Variables, scoped to Production (case-sensitive):
 
-   Do not commit real credentials or paste them into chat. Do not set secrets in client-side environment variables. No separate authentication secret is required: sessions use random opaque tokens stored as hashes in Postgres.
-5. Merge the source files into your existing Git repository (preserve the .git directory, and review any custom changes). Commit and push. Set Vercel Framework Preset to Other, Node.js version to 22.x, Build Command to `npm run build`, Output Directory to `dist`, and use the repository root as Root Directory. The included vercel.json supplies the build and response headers. Vercel deploys the root api/ functions separately. If you change any environment variable, redeploy Production.
-6. Visit the exact configured APP_URL. Sign in using the permitted account. Add a test daily record, reload, and open the same URL in another browser or on your phone. Sign in with the same account and verify the record. Sign out. Verify that unapproved accounts cannot sign in.
+| Key | Value |
+|-----|-------|
+| PLAID_CLIENT_ID | Plaid client ID |
+| PLAID_SECRET | matching sandbox or production Plaid secret (sensitive) |
+| PLAID_ENV | production for real accounts, sandbox for test accounts |
+| PLAID_TOKEN_ENCRYPTION_KEY | 64 hexadecimal characters, randomly generated (sensitive) |
+| CRON_SECRET | independent random secret for the daily Vercel schedule (sensitive) |
 
-Official references: [Vercel storage](https://vercel.com/docs/storage), [Neon on Vercel](https://neon.com/docs/guides/vercel), [Google OAuth web server apps](https://developers.google.com/identity/protocols/oauth2/web-server), [Vercel environment variables](https://vercel.com/docs/environment-variables).
+Generate the encryption key locally using `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Run the same command a second time for a separate CRON_SECRET. Keep a secure private backup of the encryption key. Do not paste the secrets into chat, into a Git repository, into browser code, or into README. Changing or losing the encryption key makes existing bank access tokens unreadable; disconnect using the old key first if you plan to rotate it.
 
-## Local development
+6. Extract the ZIP and copy **the extracted project folder contents** into your existing Git checkout. Preserve .git, all custom code changes, and any private local config. Review changes before committing. Vercel uses Framework Other, Node 22.x, `npm run build`, and dist output. API files are in root api/. Use `npm ci` and `npm test`, then commit and push. Vercel redeploys after the push. Environment variable changes only take effect on a new deployment.
+7. Sign into the stable production URL with your approved Google account. Open Finances > Connect bank. Plaid Link handles bank authentication and consent. Select the accounts you wish to import. The application asks only for Transactions and does not initiate payments, transfers or account changes.
+8. Wait for institution history to populate; click Sync when necessary. The first Link request asks for 180 days of transactions, subject to bank availability. Daily Vercel cron is configured for 12:00 UTC, with Hobby plan timing tolerance. It retrieves available updates, not a paid forced bank refresh. Check the last checked time and connection errors. If an institution requires reauthentication, use Reconnect. 
 
-Use Node.js 22.x.
+## Finance and classification
 
-```bash
-npm ci
-cp .env.example .env.local
-```
+- The bank connection card shows institution and masked account information, last synchronization check and errors. Review imported transactions (All / Review / Excluded / Pending) with pagination and CSV export.
+- Salary is detected using the Plaid income/wages category. Existing categories include Rent, Electricity, Wi-Fi, Mobile bill, Car, Groceries, Luxury, Health, Dining, Travel, Other, Salary, Bonus, Freelance, Other income. Plaid categories and merchant hints are mapped to them. Corrections can be remembered for the same merchant and debit/credit direction; the stored rule applies to matching transactions unless they have an individual override. 
+- Pending transactions and identified transfers/credit-card repayments are excluded. A posted transaction replaces its matched pending record; changes/removals are processed incrementally. Unknown or low-confidence categories may require review; review excluded transfers in case an actual expense was flagged. Refunds recognized as expense types reduce expenses. Two-part split expenses must add up to the posted debit. 
+- Bank data contributes to dashboard, finance, calendar, goals, reports and combined finance CSV in Production (not Demo or Sandbox), only for transactions matching the profile currency. No FX conversion. Sandbox records are viewable only in the import panel and do not inflate actual totals.
+- Matching manual date/amount/category entries are flagged as possible duplicates, not automatically deleted. Review them and remove the redundant manual entry or exclude the imported record. No automatic fuzzy matching or guarantee that all transfers are recognized.
+- Disconnect revokes the Plaid Item and removes imported history for that connection from the app. Export the separate imported bank CSV beforehand if desired. Merchant rules remain for future connections. One connection per institution per user to limit duplicate bank imports (multiple accounts can be selected within a connection); up to 10 connections. 
+- Existing v2 JSON backups are still valid and restore only manual dashboard state. Imported records and their rules are stored separately and not restored through JSON. Finance CSV exports combined included transactions; imported CSV includes bank history and exclusions. Clear manual records / load sample data does not erase bank connections. 
+- Built for personal use, not a financial ledger or multi-tenant financial product. Each bank connection uses a versioned JSONB transaction snapshot with the cursor committed atomically. Limit 12,000 transactions per connection, 3.5 MB bank API response; no silent truncation. A future larger deployment should use a normalized transaction ledger and paginated reporting. Daily jobs may time out with many accounts or very large initial syncs; individual Sync controls remain available. No webhook-based real-time sync.
+- Plaid API credentials never reach the browser. Access tokens are encrypted using AES-256-GCM with owner/item context and held in server-only Neon tables. Bank actions require the authenticated Google account and same-origin checks; CRON_SECRET protects scheduled updates. Transaction data is not application-level end-to-end encrypted. Enable MFA on Google, Plaid, Vercel and Neon, and securely retain the encryption key. Do not use production credentials in sandbox development.
 
-Set the values above in .env.local; for local development set APP_URL to http://localhost:5173 and add that callback URI to the Google client. Use a separate Neon development database, not the production database, if you plan to write test records.
+## Production acceptance checks
 
-```bash
-npm run db:migrate
-npm run dev
-```
+1. Confirm the migration and new environment variables.
+2. Sign in, connect a bank using Plaid Link, verify the last checked time and masked account.
+3. Verify at least one posted transaction and manually compare its date, amount, sign/currency and category against the bank.
+4. Correct a category, optionally remember the merchant, split a debit; reload and verify.
+5. Verify salary and expenses on the main dashboard, and verify transfers/pending records are excluded.
+6. Verify the same account sees imported data on a second device; unapproved Google users cannot view data. 
+7. Test manual Sync, verify no duplicate records; check Vercel cron logs next day. Reconnect only if required.
+8. Export CSV; disconnect a disposable test connection and confirm it is no longer listed in Plaid as connected and its imported records are removed.
 
-Open http://localhost:5173. Keep .env.local private (gitignored). If using Windows PowerShell, use `Copy-Item .env.example .env.local` instead of cp.
-
-## Existing v1 data
-
-A signed-in account starts empty. Existing v1 browser data is not automatically uploaded. In the same browser and at the same origin where the old data is stored, open Settings and use **Import previous browser data** after creating a JSON backup. Alternatively export a JSON backup from v1 before deploying and import it from Settings in v2. Import replaces the current dashboard after confirmation. Export and inspect the backup before removing old browser data. Records in different browsers are not automatically combined.
-
-## Design and security
-
-- Google OAuth authorization code flow with PKCE, state, nonce, and verified ID tokens. Only the configured approved Google accounts can sign in.
-- Server-managed sessions, HttpOnly cookies, Secure cookies in production, and logout that revokes the server-side session.
-- Every dashboard read/write resolves the account from its authenticated session; clients cannot choose another user's identity.
-- Postgres stores one versioned JSONB dashboard document per Google subject, suitable for a personal dashboard. There is a 3 MB request limit. This is not a normalized data warehouse.
-- Changes are saved to Neon on each successful update. Other devices see the latest record on login or reload. There is no continuous cross-device push or offline synchronization. Concurrent changes result in a conflict, not a silent overwrite.
-- Existing user-entered data is sensitive. Access is account-restricted, but there is no application-level end-to-end encryption. Keep the provider account secured, and export backups periodically. No automatic health platform or bank integrations.
-
-## Testing
+## Local test / QA
 
 ```bash
 npm ci
 npm test
 ```
 
-The tests include application calculations, validation, simulated authentication, embedded real PostgreSQL SQL behavior, account isolation, session and state enforcement, and client synchronization.
-
-For real browser QA, install Python and Playwright:
-
+For browser tests use Python and Playwright:
 ```bash
 python -m pip install playwright
 python -m playwright install chromium
 python tests/browser_test.py
 ```
 
-The browser suite runs a local **test-only** OAuth provider with an isolated embedded Postgres instance. It does not use your credentials or production data. See QA_REPORT.md for scope and live-deployment checks.
+The QA server is local-only with mocked identity and Plaid providers plus embedded PostgreSQL. No real account or bank credentials are used. For real Plaid Sandbox testing you must configure a separate development database / environment and Google callback. See QA_REPORT.md.
+
+Official docs: [Plaid Link Web](https://plaid.com/docs/link/web/), [Plaid OAuth](https://plaid.com/docs/link/oauth/), [Transactions Sync](https://plaid.com/docs/api/products/transactions/), [Vercel Cron protection](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs).
