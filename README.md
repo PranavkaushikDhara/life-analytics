@@ -1,6 +1,16 @@
-# Life Analytics 2027 — v3.1.4 · Rent + Utilities and Household
+# Life Analytics 2027 — v3.2.0 · Feature preferences and reports
 
 This is an additive upgrade of the Google-authenticated v2 dashboard. All six themes and manual health, finance and workout records remain supported. Read README-v2.md for initial Google / Neon setup if needed. No real credentials or financial data are included in this package.
+
+## Upgrade from v3.1.4
+
+1. Export a JSON backup in Settings before updating.
+2. Review and merge the changed files into your existing GitHub project; do not replace newer customizations blindly. Run `npm ci` and `npm test` using Node 22, then push your production branch to trigger Vercel.
+3. Open Settings > Tracking features and switch modules on or off. Overview and Settings are always available. Account preferences synchronize with the existing cloud dashboard JSON; no schema migration or new environment variables are required.
+4. Hiding a feature does not delete records or disconnect linked banks. Re-enable it to view records again. To stop bank syncing, disconnect institutions in Finances before hiding the module. Older app versions strip feature preferences on save, so avoid rolling back while relying on these settings.
+5. Reports use one date-range control, responsive chart sections, readable expense legend rows and full-width record tables. Long month ranges scroll inside the chart.
+
+QA: build and the core/UI automated tests passed. Full server/DB/Plaid suite and real-browser regression could not run in the packaging environment because required dependencies and the Chromium executable were unavailable. Run `npm test` and `python tests/feature_browser_test.py` (with Playwright Chromium installed) in your checkout before deploying.
 
 ## Upgrade from v3.1.3
 

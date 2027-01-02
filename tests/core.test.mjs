@@ -124,3 +124,11 @@ test('load older finance backups and preserve exact totals, IDs, notes and split
   assert(donut(actual.categories,65,'USD').includes('Rent + Utilities'));
   assert(!C.CATEGORIES.includes('Rent'));assert(!C.CATEGORIES.includes('Home & household'));
 });
+
+test('feature preferences default on for older accounts, validate and preserve records',async()=>{
+ const C=await import('../src/core.js');const old=C.demoState('2027-01-01');delete old.profile.features;
+ const s=C.validateState(old);assert.deepEqual(s.profile.features,C.defaultFeatures());
+ s.profile.features.finance=false;const saved=C.validateState(s);assert.equal(C.featureEnabled(saved,'finance'),false);
+ assert.deepEqual(saved.transactions,s.transactions);assert.deepEqual(saved.days,s.days);assert.deepEqual(saved.workouts,s.workouts);
+ saved.profile.features.finance='false';assert.throws(()=>C.validateState(saved),/Invalid feature preference/);
+});

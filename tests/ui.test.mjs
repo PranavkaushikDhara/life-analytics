@@ -45,8 +45,9 @@ async function harness({cloud=blankState(),authenticated=true,legacy=null,failLo
   async function action(type,data={},where=app){where.listeners.click({target:{closest:()=>({dataset:{action:type,...data}})}});await flush();}
   async function submit(values){let n=new Node();n.values=values;await dialog.querySelector('form').listeners.submit({preventDefault(){},target:n});await flush();}
   async function change(id,value,files){await app.listeners.change({target:{id,value,files}});await flush();}
+  async function feature(key,checked){await app.listeners.change({target:{dataset:{feature:key},checked}});await flush();}
   async function profile(values){await app.listeners.submit({preventDefault(){},target:{id:'profile-form',values}});await flush();}
-  return {app,dialog,toast,html,action,submit,change,profile,downloads,raw:()=>raw,remote:()=>structuredClone(remote),puts:()=>puts,fail:code=>{failNext=code;},remoteUpdate:n=>{remote=structuredClone(n);revision++;},signedIn:()=>signedIn};
+  return {app,dialog,toast,html,action,submit,change,feature,profile,downloads,raw:()=>raw,remote:()=>structuredClone(remote),puts:()=>puts,fail:code=>{failNext=code;},remoteUpdate:n=>{remote=structuredClone(n);revision++;},signedIn:()=>signedIn};
 }
 const day=dateKey();
 test('signed-out users see Google login without dashboard contents; unconfigured service shows retry',async()=>{
@@ -117,4 +118,28 @@ test('full JSON backup and CSV downloads, invalid import and restore',async()=>{
 test('signout clears in-memory dashboard and expired session requires sign-in',async()=>{
  const h=await harness();await h.action('logout');assert(!h.signedIn());assert(h.app.innerHTML.includes('Continue with Google'));assert(!h.app.innerHTML.includes('metric-card'));
  const b=await harness();b.fail(401);await b.action('daily');await b.submit({date:day,steps:'1000'});assert(b.app.innerHTML.includes('session expired'));assert(!b.app.innerHTML.includes('metric-card'));
+});
+
+test('feature switches sync, hide navigation and cross-page content, and retain data when re-enabled',async()=>{
+ const original=demoState(day),h=await harness({cloud:original});
+ await h.action('navigate',{page:'settings'});await h.feature('finance',false);
+ assert.equal(h.remote().profile.features.finance,false);
+ assert(!h.app.innerHTML.includes('data-page="finance"'));
+ assert.deepEqual(h.remote().transactions,original.transactions);
+ await h.profile({name:'One',currency:'USD',theme:'midnight'});assert.equal(h.remote().profile.features.finance,false);
+ for(const p of ['dashboard','calendar','goals','reports','health']){
+   await h.action('navigate',{page:p});
+   for(const text of ['Expense breakdown','Expenses by month','Finance records','Salary & cash flow','Add expense','Add income','Annual net savings','Monthly budget used'])assert(!h.app.innerHTML.includes(text),p+': '+text);
+ }
+ await h.action('navigate',{page:'finance'});assert(!h.app.innerHTML.includes('Bank connections'));
+ await h.action('navigate',{page:'settings'});await h.feature('health',false);
+ assert.deepEqual(h.remote().days,original.days);assert.deepEqual(h.remote().workouts,original.workouts);
+ await h.action('navigate',{page:'reports'});assert(h.app.innerHTML.includes('Choose what to track'));assert(!h.app.innerHTML.includes('Health trends'));
+ await h.action('navigate',{page:'settings'});await h.feature('finance',true);
+ await h.action('reload-cloud');await h.action('navigate',{page:'reports'});
+ assert(h.app.innerHTML.includes('Expense breakdown'));assert(h.app.innerHTML.includes('Finance records'));
+ assert(!h.app.innerHTML.includes('Health trends'));assert.equal((h.app.innerHTML.match(/aria-label="Report period"/g)||[]).length,1);
+ await h.action('navigate',{page:'settings'});await h.feature('calendar',false);await h.feature('goals',false);await h.feature('reports',false);
+ for(const p of ['calendar','goals','reports','health'])assert(!h.app.innerHTML.includes('data-page="'+p+'"'));
+ assert.deepEqual(h.remote().transactions,original.transactions);
 });

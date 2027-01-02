@@ -1,6 +1,10 @@
 export const VERSION = 1;
 export const KEY = 'life-analytics-2027-v1';
 export const THEMES = ['minimal','midnight','bento','glass','analyst','calendar'];
+export const FEATURES = {health:'Health & fitness',finance:'Finances',calendar:'Calendar',goals:'Goals & targets',reports:'Reports'};
+export const defaultFeatures = () => Object.fromEntries(Object.keys(FEATURES).map(k=>[k,true]));
+export const featureEnabled = (s,key) => s?.profile?.features?.[key] !== false;
+export const metricFeature = key => ['expense','salary','finance','budget','savings'].includes(key)?'finance':'health';
 export const MAX_SPLIT_PARTS = 12;
 export const CATEGORIES = ['Rent + Utilities','Car','Groceries','Household','Shopping','Luxury','Health','Self care','Subscriptions','Dining','Travel','Other'];
 // Translate previous labels without changing amounts, IDs, notes or split lines.
@@ -43,7 +47,7 @@ export function formatNum(n,d=0){return n==null?'—':new Intl.NumberFormat('en-
 export function duration(h){if(h==null)return '—';const m=Math.round(h*60);return Math.floor(m/60)+'h '+m%60+'m';}
 export function percent(n,d){return d>0?Math.round(n/d*100):0;}
 export function uid(){return globalThis.crypto?.randomUUID?.()??('id-'+Date.now()+'-'+Math.random().toString(36).slice(2));}
-export function blankState(){return {version:VERSION,demo:false,profile:{name:'Pranav',currency:'USD',theme:'minimal'},goals:{...DEFAULT_GOALS},days:{},transactions:[],workouts:[]};}
+export function blankState(){return {version:VERSION,demo:false,profile:{name:'Pranav',currency:'USD',theme:'minimal',features:defaultFeatures()},goals:{...DEFAULT_GOALS},days:{},transactions:[],workouts:[]};}
 export function demoState(today=dateKey()){
   const s=blankState();s.demo=true;
   const start=addDays(today,-34);
@@ -82,7 +86,13 @@ export function validateState(v){
   ensure(typeof v.demo==='boolean','Invalid demo flag.');
   s.demo=v.demo;
   ensure(v.profile&&str(v.profile.name,80)&&v.profile.name.trim()&&CURRENCIES.includes(v.profile.currency)&&THEMES.includes(v.profile.theme),'Invalid profile.');
-  s.profile={name:v.profile.name.trim(),currency:v.profile.currency,theme:v.profile.theme};
+  // Older dashboard records have no feature preferences; enable all by default.
+  const features=defaultFeatures();
+  if(v.profile.features!==undefined){
+    ensure(v.profile.features&&typeof v.profile.features==='object'&&!Array.isArray(v.profile.features),'Invalid feature preferences.');
+    for(const k of Object.keys(FEATURES)){if(Object.hasOwn(v.profile.features,k)){ensure(typeof v.profile.features[k]==='boolean','Invalid feature preference: '+k);features[k]=v.profile.features[k];}}
+  }
+  s.profile={name:v.profile.name.trim(),currency:v.profile.currency,theme:v.profile.theme,features};
   ensure(v.goals&&Object.entries(GOAL_LIMITS).every(([k,[min,max]])=>bounded(v.goals[k],min,max))&&Number.isInteger(v.goals.steps)&&Number.isInteger(v.goals.workouts),'Invalid goals.');
   for(const k of Object.keys(GOAL_LIMITS))s.goals[k]=v.goals[k];
   ensure(v.days&&typeof v.days==='object'&&!Array.isArray(v.days)&&Object.keys(v.days).length<=40000,'Invalid daily records.');

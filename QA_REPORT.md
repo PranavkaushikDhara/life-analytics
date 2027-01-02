@@ -1,3 +1,11 @@
+# v3.2.0 verification
+
+- Source baseline: saved v3.1.4 release, not the live GitHub HEAD.
+- Build passed; 38 core and VM-based UI tests passed, including backward compatibility, sync, disabling, re-enabling, and record preservation.
+- Full DB/bank tests blocked by unavailable npm dependencies; browser test blocked by missing Chromium executable. Added browser regression test for responsive report layout and feature switches. No production deployment or live-bank verification was performed.
+
+---
+
 # Life Analytics 2027 v3.1.4 — QA report
 
 Automated tests:
